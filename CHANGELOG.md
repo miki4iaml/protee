@@ -8,6 +8,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
+Methods for large networks. Named methods backed by SciPy stand beside the methods in
+pure Python, with the same parameters and results: `dijkstra_csgraph`,
+`max_flow(method="dinic_csgraph")`, `successive_shortest_paths_csgraph` for minimum cost
+flows and disjoint paths, and `highs`, the linear program solved by HiGHS, as a reference.
+Each states its domain and refuses what it would compute wrongly; every answer of SciPy is
+checked, and the result records the engine. On a road-like graph of 577,019 arcs, three
+disjoint paths take about 2.5 s instead of 6.3 s. The assignment problem joins, with an
+exact method, the network simplex and a greedy rule side by side, and `basis_optimality`
+tells, for many cost vectors at once, whether an optimal basis stays optimal. NumPy inputs
+are read exactly, and float costs too large for safe sums are refused. Measurements and
+the domain of each method in [docs/scale.md](docs/scale.md).
+
 ### Added
 
 - `protee.flow.assignment` and `prepare_assignment`: the assignment problem, each row to one
