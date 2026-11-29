@@ -15,6 +15,7 @@ the conventions; the docstrings give the fields of each result type.
 | `parameters` | the options of the method, frozen; the defaults are included |
 | `counters` | deterministic work counters: the same on every run and every machine |
 | `version` | the version of protee that produced the result |
+| `engine` | the external engine of a method backed by one, and its version (`"scipy 1.18.1"`); `None` for a method in pure Python |
 | `bound`, `gap` | a bound on the optimal value and the absolute gap to it, when the method computes one |
 | `certificate` | why there is no solution, when the status is `infeasible` or `unbounded` |
 | `inputs` | SHA-256 fingerprint of the inputs, the method and its parameters, and the type of the result |
@@ -63,7 +64,8 @@ provenance of a result built from requirements.
 What a fingerprint tells:
 
 - **Determinism.** The same call on the same inputs gives the same
-  result, counters included, on every machine.
+  result, counters included, on every machine; for a method backed by an
+  external engine (below), with the same version of the engine.
 - **Same fingerprint, same question.** Two results with the same `inputs`
   and the same `version` answer the same question on the same inputs: they
   have the same status and, for an exact method, the same optimal value.
@@ -86,6 +88,16 @@ What a fingerprint tells:
   rounding), which the fingerprint does not cover: the same inputs under
   two contexts share a fingerprint, and their distances may differ. Such
   a result replays only under the same context.
+
+A method backed by an external engine (`dijkstra_csgraph`, which calls
+SciPy) is deterministic for a given version of that engine. Its result
+records that version in `engine`, outside `inputs`: two results that
+differ only by their engine share their fingerprint, and do not compare
+equal. Their status, value and certificates do not depend on the engine;
+a solution among several optima may. For `dijkstra_csgraph`, protee
+rebuilds a canonical shortest path tree from the distances, which are
+unique: every field but `engine` is the same whatever the version of
+SciPy.
 
 The fingerprint reads `None`, booleans, strings, numbers (`int`, `float`,
 `fractions.Fraction`, `decimal.Decimal`, each exactly, a decimal by its
@@ -124,6 +136,7 @@ that comes first).
 | maximum flow, feasibility | `augmentations`, `phases` (Dinic) |
 | disjoint paths | the counters of the flow method, `max_flow_augmentations`, `max_flow_phases` |
 | `dijkstra`, `lexicographic_dijkstra` | `settled_nodes`, `scanned_arcs` |
+| `dijkstra_csgraph` | `csgraph_calls`, `csr_arcs`, `reached_nodes`, `tight_arcs` (protee's work around SciPy; not comparable with `dijkstra`) |
 | `bellman_ford` | `passes` |
 | routes | `dijkstra_runs`, `settled_nodes`, `scanned_arcs`; `states` of the dynamic programming over waypoints, `candidates` of Yen |
 | `flow_ranges`, `unattainable_bounds` | `solves`, the counters of the flow method they run, `feasibility_augmentations`, `feasibility_phases` |

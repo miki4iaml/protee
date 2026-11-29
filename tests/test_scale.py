@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 Miki
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""The methods that call SciPy against those in pure Python, on road-like
+graphs (``roadlike.py``).
+
+Unmarked, in the CI: a reduced graph of 50,000 arcs and 35,000 nodes.
+Marked ``scale``, run locally with ``uv run pytest -m scale``: the
+reference graph of 577,019 arcs and 404,188 nodes. Methods are compared
+with each other, never with a value of the graph, which depends on the
+stream of NumPy's generator. ``measure_scale.py`` times them.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+
+import pytest
+from roadlike import SEED, RoadLike, road_like
+
+from protee import flow
+from protee.graph import Digraph
+from protee.paths import ShortestPaths, dijkstra, dijkstra_csgraph
+from protee.structure import strong_components
+
+type Number = int | float
+
+REDUCED = {"nodes": 35_000, "arcs": 50_000, "side": 120}
+REFERENCE = {"nodes": 404_188, "arcs": 577_019, "side": 380}
+
+
+@pytest.fixture(scope="module")
+def reduced() -> RoadLike:
+    return road_like(**REDUCED, seed=SEED)
+
+
+def check_tree(graph: Digraph, weight: Sequence[Number], result: ShortestPaths) -> None:
+    """The tree of ``result`` is a shortest path tree, in linear time: each
+    arc of it is tight (so that each path sums, from left to right, to the
+    distance of its end), and the walk back from each reached node ends at
+    a source."""
+    d, pred = result.distance, result.predecessor
+    depth = dict.fromkeys(result.sources, 0)
+    for v in range(graph.n):
+        a = pred[v]
+        if a == -1:
+            assert v in depth or d[v] == math.inf
+            continue
+        assert graph.heads[a] == v
+        assert d[graph.tails[a]] + weight[a] == d[v]
+    for v in range(graph.n):
+        chain = []
+        while d[v] != math.inf and v not in depth:
+            chain.append(v)
+            assert len(chain) <= graph.n  # a cycle of the tree
+            v = graph.tails[pred[v]]
+        level = depth.get(v, 0)
+        for u in reversed(chain):
+            level += 1
+            depth[u] = level
+
+
+def check_against_dijkstra(
+    graph: Digraph, weight: Sequence[Number], sources: Sequence[int]
+) -> None:
+    found = dijkstra_csgraph(graph, weight, sources)
+    expected = dijkstra(graph, weight, sources)
+    assert found.distance == expected.distance
+    assert [float(x).hex() for x in found.distance] == [
+        float(x).hex() for x in expected.distance
+    ]
+    check_tree(graph, weight, found)
+
+
+# --- the reduced graph, in the CI ----------------------------------------------
+
+
+def test_the_generator_gives_exact_sizes_and_three_disjoint_paths(
+    reduced: RoadLike,
+) -> None:
+    g = reduced.graph
+    assert (g.n, g.m) == (REDUCED["nodes"], REDUCED["arcs"])
+    assert len(set(strong_components(g))) == 1
+    assert reduced.length == tuple(x / 10 for x in reduced.length_dm)
+    assert all(x >= 0 for x in reduced.length_dm)
+    side = REDUCED["side"]
+    assert reduced.source == (side // 4) * side + side // 4
+    assert reduced.target == (3 * side // 4) * side + 3 * side // 4
+    for mode in ("arcs", "nodes"):
+        found = flow.disjoint_paths(
+            g,
+            reduced.length_dm,
+            reduced.source,
+            reduced.target,
+            3,
+            disjoint=mode,
+            method="successive_shortest_paths",
+        )
+        assert found.status is flow.Status.OPTIMAL
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"nodes": 100, "arcs": 200, "side": 9}, "side must be even and at least 8"),
+        ({"nodes": 100, "arcs": 200, "side": 6}, "side must be even and at least 8"),
+        ({"nodes": 63, "arcs": 200, "side": 8}, "63 nodes are fewer than the 64"),
+        ({"nodes": 100, "arcs": 147, "side": 8}, "fewer than 8 two-way streets"),
+        ({"nodes": 64, "arcs": 300, "side": 8}, "too many for 64 nodes"),
+        ({"nodes": 100, "arcs": 270, "side": 8}, "too many for 100 nodes"),
+    ],
+)
+def test_the_generator_refuses_impossible_counts(
+    kwargs: dict[str, int], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        road_like(**kwargs, seed=SEED)
+
+
+def test_the_generator_is_reproducible() -> None:
+    small = {"nodes": 120, "arcs": 180, "side": 8}
+    assert road_like(**small, seed=1) == road_like(**small, seed=1)
+    assert road_like(**small, seed=1) != road_like(**small, seed=2)
+    every = road_like(nodes=64, arcs=224, side=8, seed=1)  # all streets two-way
+    assert every.graph.m == 224
+    assert len(set(strong_components(every.graph))) == 1
+
+
+@pytest.mark.parametrize("unit", ["metres", "decimetres"])
+def test_dijkstra_csgraph_equals_dijkstra_on_the_reduced_graph(
+    reduced: RoadLike, unit: str
+) -> None:
+    weight = reduced.length if unit == "metres" else reduced.length_dm
+    g = reduced.graph
+    check_against_dijkstra(g, weight, [reduced.source])
+    check_against_dijkstra(g, weight, [reduced.source, reduced.target, g.n // 2])
+
+
+# --- the reference graph, locally ------------------------------------------------
+
+
+@pytest.mark.scale
+def test_dijkstra_csgraph_equals_dijkstra_at_scale() -> None:
+    reference = road_like(**REFERENCE, seed=SEED)
+    g = reference.graph
+    assert (g.n, g.m) == (REFERENCE["nodes"], REFERENCE["arcs"])
+    sources = [reference.source, reference.target, g.n // 2]
+    for weight in (reference.length, reference.length_dm):
+        check_against_dijkstra(g, weight, sources)

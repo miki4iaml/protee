@@ -12,6 +12,7 @@ from collections.abc import Callable, Collection, Sequence
 
 import networkx as nx
 import pytest
+import scipy
 from conformity import check_core, check_options, check_registry
 from hypothesis import given
 from hypothesis import strategies as st
@@ -119,6 +120,7 @@ def test_registries() -> None:
         assert info.guarantee.kind is GuaranteeKind.EXACT
     assert [i.name for i in paths.methods("shortest_paths")] == [
         "dijkstra",
+        "dijkstra_csgraph",
         "bellman_ford",
     ]
     assert [i.name for i in paths.methods("lexicographic_shortest_paths")] == [
@@ -176,6 +178,29 @@ def test_dijkstra_conforms(case: Case, early: bool) -> None:
         assert {v: d for v, d in enumerate(r.distance) if d != math.inf} == expected
 
 
+@given(case=instances(), early=st.booleans())
+def test_dijkstra_csgraph_conforms(case: Case, early: bool) -> None:
+    g, w, s, t, excluded = case
+    target = t if early else None
+    r = conforms(
+        lambda: paths.dijkstra_csgraph(g, w, s, target, excluded=excluded),
+        "dijkstra_csgraph",
+    )
+    assert r.status is Status.OPTIMAL
+    assert r.certificate is None
+    assert dict(r.parameters) == {}
+    assert set(r.counters) == {
+        "csgraph_calls",
+        "csr_arcs",
+        "reached_nodes",
+        "tight_arcs",
+    }
+    assert r.engine == f"scipy {scipy.__version__}"
+    # Every distance is final, even with a target.
+    expected = admitted_distances(g, w, s, excluded)
+    assert {v: d for v, d in enumerate(r.distance) if d != math.inf} == expected
+
+
 @given(case=instances(low=-3))
 def test_bellman_ford_conforms(case: Case) -> None:
     g, w, s, _, _ = case
@@ -194,8 +219,9 @@ def test_exact_shortest_path_methods_agree(case: Case) -> None:
     g, w, s, _, _ = case
     by_dijkstra = paths.dijkstra(g, w, s)
     by_bellman_ford = paths.bellman_ford(g, w, s)
+    by_csgraph = paths.dijkstra_csgraph(g, w, s)
     lexicographic = paths.lexicographic_dijkstra(g, [(x,) for x in w], s)
-    assert by_dijkstra.distance == by_bellman_ford.distance
+    assert by_dijkstra.distance == by_bellman_ford.distance == by_csgraph.distance
     assert [None if d == math.inf else (d,) for d in by_dijkstra.distance] == list(
         lexicographic.distance
     )
