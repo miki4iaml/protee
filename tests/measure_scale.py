@@ -7,12 +7,14 @@ does not collect it.
 
 Run from the root of the repository::
 
-    uv run python tests/measure_scale.py [--passes 3] [--small]
+    uv run python tests/measure_scale.py [--passes 3] [--small] [--varied]
 
-It prints a Markdown table, for ``docs/scale.md``: the median time of each
+It prints Markdown tables, for ``docs/scale.md``: the median time of each
 step over the passes, the size of the array view, the peak memory of the
 process, and the machine. ``--small`` measures the reduced graph of the
-CI (50,000 arcs) instead of the reference one (577,019 arcs).
+CI (50,000 arcs) instead of the reference one (577,019 arcs). The maximum
+flows have unit capacities; ``--varied`` adds capacities drawn from 1 to
+999, for which ``dinic`` in pure Python takes over a minute a pass.
 """
 
 from __future__ import annotations
@@ -32,9 +34,12 @@ import scipy
 from roadlike import SEED, road_like
 from scipy.sparse import csr_array
 from scipy.sparse.csgraph import dijkstra as scipy_dijkstra
+from scipy.sparse.csgraph import maximum_flow
 
 import protee
+from protee import _csgraph
 from protee._arrays import array_view
+from protee.flow import max_flow
 from protee.paths import dijkstra, dijkstra_csgraph
 
 type Number = int | float
@@ -110,6 +115,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--passes", type=int, default=3)
     parser.add_argument("--small", action="store_true")
+    parser.add_argument("--varied", action="store_true")
     args = parser.parse_args(argv)
     size = (
         {"nodes": 35_000, "arcs": 50_000, "side": 120}
@@ -157,6 +163,30 @@ def main(argv: Sequence[str] | None = None) -> None:
                 f"| {seconds(backed)} | {pure / backed:.1f} |"
             )
 
+    flows = []
+    capacities = {"unit capacities": (1,) * g.m}
+    if args.varied:
+        drawn = np.random.default_rng(SEED).integers(1, 1000, g.m)
+        capacities["capacities 1 to 999"] = tuple(drawn.tolist())
+    for label, capacity in capacities.items():
+        s, t = case.source, case.target
+        pure, by_dinic = median_time(
+            partial(max_flow, g, capacity, s, t, method="dinic"), passes
+        )
+        backed, by_csgraph = median_time(
+            partial(max_flow, g, capacity, s, t, method="dinic_csgraph"), passes
+        )
+        assert by_csgraph.value == by_dinic.value
+        network = _csgraph.flow_network(g.n, view.tails, view.heads, capacity, s, t)
+        pairs = _csgraph.pair_matrix(network)
+        alone, _ = median_time(
+            partial(maximum_flow, pairs, s, t, method="dinic"), passes
+        )
+        flows.append(
+            f"| Maximum flow, {label} (value {by_csgraph.value:,}) | {seconds(pure)} "
+            f"| {seconds(alone)} | {seconds(backed)} | {pure / backed:.1f} |"
+        )
+
     print(
         f"Graph: {g.n:,} nodes, {g.m:,} arcs (road_like, seed {SEED}), "
         f"generated in {seconds(generated)}."
@@ -172,6 +202,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     print("|---|---|---|---|---|")
     for row in rows:
+        print(row)
+    print()
+    print(
+        "| Computation | dinic (pure Python) | SciPy alone | dinic_csgraph "
+        "| Pure Python / dinic_csgraph |"
+    )
+    print("|---|---|---|---|---|")
+    for row in flows:
         print(row)
     print()
     print(f"Median of {passes} passes; the array view built before.")

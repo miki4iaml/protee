@@ -11,10 +11,12 @@ status, solution, certificate of infeasibility or unboundedness,
 guarantee, parameters, deterministic counters, version and fingerprint of
 the inputs.
 
-- :func:`max_flow`: ``dinic`` or ``edmonds_karp``, with a minimum cut
+- :func:`max_flow`: ``dinic`` or ``edmonds_karp``, and ``dinic_csgraph``,
+  Dinic by SciPy (``scipy.sparse.csgraph``), with a minimum cut
   (:class:`MaxFlowResult`);
 - :func:`check_feasibility`: a feasible flow, or a violated cut (Gale,
-  Hoffman), by ``dinic`` or ``edmonds_karp`` (:class:`Feasibility`);
+  Hoffman), by ``dinic``, ``dinic_csgraph`` or ``edmonds_karp``
+  (:class:`Feasibility`);
 - :func:`solve`, :func:`prepare`: ``network_simplex``,
   ``cycle_canceling``, ``successive_shortest_paths``, without default
   (:class:`FlowResult`); a prepared problem is solved again for new costs,

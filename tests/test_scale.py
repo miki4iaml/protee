@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """The methods that call SciPy against those in pure Python, on road-like
-graphs (``roadlike.py``).
+graphs (``roadlike.py``): shortest paths, and maximum flows of unit
+capacities.
 
 Unmarked, in the CI: a reduced graph of 50,000 arcs and 35,000 nodes.
 Marked ``scale``, run locally with ``uv run pytest -m scale``: the
@@ -20,6 +21,7 @@ import pytest
 from roadlike import SEED, RoadLike, road_like
 
 from protee import flow
+from protee.flow import MaxFlowResult, max_flow
 from protee.graph import Digraph
 from protee.paths import ShortestPaths, dijkstra, dijkstra_csgraph
 from protee.structure import strong_components
@@ -71,6 +73,33 @@ def check_against_dijkstra(
         float(x).hex() for x in expected.distance
     ]
     check_tree(graph, weight, found)
+
+
+def check_flow(graph: Digraph, source: int, target: int, result: MaxFlowResult) -> None:
+    """The unit flow of ``result`` is feasible and has its value, and the
+    arcs that leave its source side are saturated and sum to it."""
+    balance = [0] * graph.n
+    for (u, v), x in zip(graph.arcs(), result.flow, strict=True):
+        assert 0 <= x <= 1
+        balance[u] += x
+        balance[v] -= x
+    assert balance[source] == result.value == -balance[target]
+    assert all(b == 0 for v, b in enumerate(balance) if v not in (source, target))
+    side = result.source_side
+    leaving = [
+        a for a, (u, v) in enumerate(graph.arcs()) if u in side and v not in side
+    ]
+    assert len(leaving) == result.value
+    assert all(result.flow[a] == 1 for a in leaving)
+
+
+def check_against_dinic(graph: Digraph, source: int, target: int) -> None:
+    unit = (1,) * graph.m
+    found = max_flow(graph, unit, source, target, method="dinic_csgraph")
+    expected = max_flow(graph, unit, source, target, method="dinic")
+    assert found.value == expected.value >= 3
+    assert found.source_side == expected.source_side
+    check_flow(graph, source, target, found)
 
 
 # --- the reduced graph, in the CI ----------------------------------------------
@@ -137,6 +166,10 @@ def test_dijkstra_csgraph_equals_dijkstra_on_the_reduced_graph(
     check_against_dijkstra(g, weight, [reduced.source, reduced.target, g.n // 2])
 
 
+def test_dinic_csgraph_equals_dinic_on_the_reduced_graph(reduced: RoadLike) -> None:
+    check_against_dinic(reduced.graph, reduced.source, reduced.target)
+
+
 # --- the reference graph, locally ------------------------------------------------
 
 
@@ -148,3 +181,9 @@ def test_dijkstra_csgraph_equals_dijkstra_at_scale() -> None:
     sources = [reference.source, reference.target, g.n // 2]
     for weight in (reference.length, reference.length_dm):
         check_against_dijkstra(g, weight, sources)
+
+
+@pytest.mark.scale
+def test_dinic_csgraph_equals_dinic_at_scale() -> None:
+    reference = road_like(**REFERENCE, seed=SEED)
+    check_against_dinic(reference.graph, reference.source, reference.target)

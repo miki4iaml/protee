@@ -35,6 +35,20 @@ and this project adheres to
   whatever the version of SciPy. Its counters (`csgraph_calls`, `csr_arcs`,
   `reached_nodes`, `tight_arcs`) count protee's work around SciPy and do not compare with
   those of `dijkstra`.
+- `max_flow(method="dinic_csgraph")` and `check_feasibility(method="dinic_csgraph")`:
+  Dinic's algorithm by SciPy (`scipy.sparse.csgraph.maximum_flow`), named beside the
+  pure-Python `dinic`. SciPy sums the capacities of parallel arcs by pair of nodes; protee
+  shares the flow of each pair among its arcs by increasing index, recomputes the minimum
+  cut on the residual network, and checks that the flow is conserved and that the cut has
+  its value: an inconsistent answer of SciPy raises a `RuntimeError`, never a wrong
+  result. The value and the cut are those of `dinic`. Its domain, stated in the registry:
+  between two nodes, the capacities in both directions sum to at most 2**31 - 1 (an arc
+  without capacity standing for the capacity of a cut); beyond, SciPy computes in 32-bit
+  ints without a check and returns a zero or a wrong flow without error, so larger sums are
+  refused with a `ValueError` that points to `dinic`, exact on ints of any size. For the
+  feasibility check, the same rule applies once the lower bounds are removed, to each
+  supply and demand as well. Its counters (`csgraph_calls`, `node_pairs`, `reached_nodes`)
+  count protee's work around SciPy.
 - `ResultCore.engine`: the external engine of a method backed by one, with its version
   (`"scipy 1.18.1"`); `None` for the methods in pure Python. Such a method is deterministic
   for a given version of its engine; the engine is part of the result, not of the

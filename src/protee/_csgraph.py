@@ -3,19 +3,21 @@
 
 """Kernels of the named methods that call ``scipy.sparse.csgraph``.
 
-SciPy computes in 64-bit floats, and works on pairs of nodes: its
-``dijkstra`` keeps the cheapest of parallel arcs, and its predecessors
-are nodes, whose choice between ties may change with its version. The
-kernels check the domain of their method, call SciPy, and rebuild from
-its answer what protee returns, independently of SciPy's choices: here,
-the canonical shortest path tree of :func:`shortest_paths`.
+SciPy computes in 64-bit floats or 32-bit ints, and works on pairs of
+nodes: its ``dijkstra`` keeps the cheapest of parallel arcs, its
+``maximum_flow`` sums their capacities; its predecessors are nodes, whose
+choice between ties may change with its version. The kernels check the
+domain of their method, call SciPy, and rebuild from its answer what
+protee returns, independently of SciPy's choices: the canonical shortest
+path tree of :func:`shortest_paths`; the flow of each arc and the minimum
+cut of :func:`max_flow_arrays`, checked against the value of the flow.
 
 Every compressed sparse row matrix is built from ``(data, indices,
 indptr)``, never from ``(data, (rows, cols))``, which sums the entries of
 parallel arcs.
 
 This module imports NumPy and SciPy: the methods import it in their body,
-so that ``import protee.paths`` stays light.
+so that ``import protee.paths`` and ``import protee.flow`` stay light.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ import numpy as np
 import scipy
 from numpy.typing import NDArray
 from scipy.sparse import csr_array
-from scipy.sparse.csgraph import dijkstra
+from scipy.sparse.csgraph import breadth_first_order, dijkstra, maximum_flow
 
 from protee._arrays import ArrayView
 from protee._fingerprint import freeze
@@ -40,6 +42,23 @@ ENGINE = f"scipy {scipy.__version__}"
 
 #: Ints below it are floats exactly, and so are their sums below it.
 _EXACT = 2**53
+
+#: The largest capacity of SciPy's ``maximum_flow``, which casts the
+#: capacities to 32-bit ints without a check and computes the residual
+#: capacities in them.
+_INT32 = 2**31 - 1
+
+#: Capacities are read clipped at it: a clipped value is beyond the limit,
+#: and so is every sum that holds it; the sums of at most ``2**31`` of them
+#: stay within 64 bits.
+_CLIP = 2**31
+
+#: The end of every refusal of the domain of ``dinic_csgraph``.
+_BEYOND_INT32 = (
+    "beyond 2**31 - 1: SciPy's maximum_flow computes in 32-bit ints without "
+    "checking them, and returns a zero or a wrong flow beyond, without error; "
+    "use dinic, exact on ints of any size"
+)
 
 
 class CsgraphDomainError(ValueError):
@@ -293,3 +312,383 @@ def shortest_paths(
         "tight_arcs": int(np.count_nonzero(tight)),
     }
     return Paths(distance, pred.tolist(), counters)
+
+
+# --- maximum flow ------------------------------------------------------------
+
+
+class FlowNetwork(NamedTuple):
+    """A maximum flow instance in arrays, its capacities summed by ordered
+    pair of nodes as SciPy's ``maximum_flow`` reads them.
+
+    Built by :func:`flow_network`; checked by :func:`max_flow_refusal` or
+    :func:`feasibility_refusal`; solved by :func:`max_flow_arrays`.
+
+    Attributes
+    ----------
+    n, source, target : int
+    tails, heads : ndarray of int64
+        The arcs.
+    given : sequence of int or None
+        The capacities as given: non-negative Python ints, ``None`` for an
+        arc without capacity. The messages of a refusal read them, exact.
+    capacity : ndarray of int64
+        One per arc, clipped at ``2**31``: the stand-in for an arc without
+        capacity.
+    free : ndarray of bool
+        The arcs without capacity.
+    reach : ndarray of bool
+        The nodes that the arcs without capacity reach from the source.
+    stand_in : int
+        The capacity of the arcs without capacity: that of the cut around
+        ``reach``, clipped at ``2**31``.
+    arcs : ndarray of int64
+        The arcs that are not loops, by pair of nodes, then by index.
+    group : ndarray of int64
+        For each item of ``arcs``, the index of its pair.
+    before : ndarray of int64
+        For each item of ``arcs``, the capacity of the arcs of its pair
+        that come before it.
+    keys : ndarray of int64
+        ``tail * n + head`` of each pair, increasing.
+    pair_capacity : ndarray of int64
+        The capacity of each pair: the sum of those of its arcs.
+    searches : int
+        The calls to SciPy made to build the network.
+    """
+
+    n: int
+    source: int
+    target: int
+    tails: NDArray[np.int64]
+    heads: NDArray[np.int64]
+    given: Sequence[int | None]
+    capacity: NDArray[np.int64]
+    free: NDArray[np.bool_]
+    reach: NDArray[np.bool_]
+    stand_in: int
+    arcs: NDArray[np.int64]
+    group: NDArray[np.int64]
+    before: NDArray[np.int64]
+    keys: NDArray[np.int64]
+    pair_capacity: NDArray[np.int64]
+    searches: int
+
+
+class MaxFlow(NamedTuple):
+    """What :func:`max_flow_arrays` found, and its work."""
+
+    value: int
+    flow: list[int]
+    side: frozenset[int]
+    counters: dict[str, int]
+
+
+class _Excess(NamedTuple):
+    """The first pair of nodes beyond the limit of SciPy's maximum flow."""
+
+    tail: int
+    head: int
+    total: int
+    stand_in: int | None
+
+
+def _reached(
+    n: int, rows: NDArray[np.int64], cols: NDArray[np.int64], root: int
+) -> NDArray[np.bool_]:
+    """The nodes that the arcs ``rows[i] -> cols[i]`` reach from ``root``,
+    by SciPy's breadth-first search, as one flag per node."""
+    order = np.argsort(rows, kind="stable")
+    indptr = np.zeros(n + 1, dtype=np.int32)
+    np.cumsum(np.bincount(rows, minlength=n), dtype=np.int32, out=indptr[1:])
+    ones = np.ones(len(rows), dtype=np.float64)
+    graph = csr_array((ones, cols[order].astype(np.int32), indptr), shape=(n, n))
+    found = breadth_first_order(graph, root, directed=True, return_predecessors=False)
+    reached = np.zeros(n, dtype=np.bool_)
+    reached[found] = True
+    return reached
+
+
+def _capacity_array(capacity: Sequence[int | None]) -> NDArray[np.int64]:
+    """The capacities as int64, clipped at ``2**31``; ``-1`` for none."""
+    try:
+        found = np.array(capacity, dtype=np.int64)
+    except (TypeError, OverflowError):  # an arc without capacity, a large int
+        return np.fromiter(
+            (-1 if c is None else min(c, _CLIP) for c in capacity),
+            dtype=np.int64,
+            count=len(capacity),
+        )
+    return np.minimum(found, _CLIP)
+
+
+def flow_network(
+    n: int,
+    tails: NDArray[np.int64],
+    heads: NDArray[np.int64],
+    capacity: Sequence[int | None],
+    source: int,
+    target: int,
+) -> FlowNetwork:
+    """A maximum flow instance prepared for SciPy, without solving it.
+
+    The arcs without capacity stand for a finite one: ``reach`` is the set
+    of the nodes they reach from the source, and the arcs that leave it all
+    have a capacity, whose sum is that of a cut. It bounds the value of the
+    maximum flow, and a maximum flow without circuit carries at most its
+    value on each arc: taking that sum for the arcs without capacity
+    changes neither the value nor the minimum cuts.
+
+    Parameters
+    ----------
+    n : int
+        The nodes, fewer than ``2**31``.
+    tails, heads : ndarray of int64
+        The arcs.
+    capacity : sequence of int or None
+        Non-negative ints, ``None`` for no capacity: checked by the caller.
+    source, target : int
+        Two distinct nodes, checked by the caller.
+
+    Raises
+    ------
+    ValueError
+        If ``n`` is ``2**31`` or more, or a path of arcs without capacity
+        joins the source to the target (the flow is unbounded).
+    """
+    if n >= _CLIP:
+        raise ValueError(
+            f"the maximum flow by SciPy takes fewer than 2**31 nodes, got {n}"
+        )
+    cap = _capacity_array(capacity)
+    free = cap < 0
+    reach = np.zeros(n, dtype=np.bool_)
+    reach[source] = True
+    searches = 0
+    if free.any():
+        reach = _reached(n, tails[free], heads[free], source)
+        searches = 1
+        if reach[target]:
+            raise ValueError(
+                "unbounded: a path of arcs without capacity joins the source to the target"
+            )
+    leaving = ~free & reach[tails] & ~reach[heads]
+    stand_in = min(int(np.sum(cap[leaving], dtype=np.int64)), _CLIP)
+    cap[free] = stand_in
+    inner = np.flatnonzero(tails != heads)
+    key = tails[inner] * n + heads[inner]
+    order = np.argsort(key, kind="stable")  # by pair, then by arc index
+    arcs = inner[order]
+    key = key[order]
+    first = np.ones(len(key), dtype=np.bool_)
+    first[1:] = key[1:] != key[:-1]
+    starts = np.flatnonzero(first)
+    group = np.cumsum(first, dtype=np.int64) - 1
+    total = np.zeros(len(arcs) + 1, dtype=np.int64)
+    np.cumsum(cap[arcs], out=total[1:])
+    ends = np.append(starts[1:], len(arcs))
+    return FlowNetwork(
+        n=n,
+        source=source,
+        target=target,
+        tails=tails,
+        heads=heads,
+        given=capacity,
+        capacity=cap,
+        free=free,
+        reach=reach,
+        stand_in=stand_in,
+        arcs=arcs,
+        group=group,
+        before=total[:-1] - total[starts][group],
+        keys=key[starts],
+        pair_capacity=total[ends] - total[starts],
+        searches=searches,
+    )
+
+
+def _excess(network: FlowNetwork) -> _Excess | None:
+    """The first pair of nodes, in the order of the keys, whose capacities
+    in both directions sum beyond ``2**31 - 1``, or ``None``.
+
+    SciPy computes the residual capacity of an arc ``u -> v`` as its
+    capacity minus its flow, in 32-bit ints: once the arcs ``v -> u``
+    carry their capacity, it reaches the capacities of both directions.
+    """
+    n, keys, pair = network.n, network.keys, network.pair_capacity
+    if not len(pair) or pair.max() <= _INT32 // 2:
+        return None  # no two pairs can sum beyond
+    back = (keys % n) * n + keys // n
+    at = np.minimum(np.searchsorted(keys, back), max(len(keys) - 1, 0))
+    both = pair + np.where(keys[at] == back, pair[at], 0)
+    i = _first(both > _INT32)
+    if i is None:
+        return None
+    u, v = divmod(int(keys[i]), n)
+    tails, heads = network.tails, network.heads
+    between = np.flatnonzero(
+        ((tails == u) & (heads == v)) | ((tails == v) & (heads == u))
+    ).tolist()
+    values = [network.given[a] for a in between]
+    if None not in values:
+        return _Excess(u, v, sum(c for c in values if c is not None), None)
+    # Exact, as given: the stand-in of the network is clipped.
+    free, reach = network.free, network.reach
+    leaving = np.flatnonzero(~free & reach[tails] & ~reach[heads]).tolist()
+    stand_in = sum(c for a in leaving if (c := network.given[a]) is not None)
+    finite = sum(c for c in values if c is not None)
+    return _Excess(u, v, finite + values.count(None) * stand_in, stand_in)
+
+
+def max_flow_refusal(network: FlowNetwork) -> str | None:
+    """Why ``dinic_csgraph`` refuses the maximum flow ``network``, or
+    ``None`` when it is in its domain.
+
+    The domain: between two nodes, the capacities of the arcs in both
+    directions sum to at most ``2**31 - 1``, the arcs without capacity
+    standing for the capacity of the cut around the nodes they reach from
+    the source. SciPy casts the capacities to 32-bit ints without a check,
+    sums those of parallel arcs, and computes residual capacities in them:
+    beyond, it returns a zero or a wrong flow, without error.
+    """
+    found = _excess(network)
+    if found is None:
+        return None
+    u, v, total, stand_in = found
+    standing = (
+        ""
+        if stand_in is None
+        else f", the arcs without capacity standing for {stand_in}, the capacity "
+        "of the cut around the nodes they reach from the source"
+    )
+    return (
+        f"dinic_csgraph: the capacities of the arcs between nodes {u} and {v}, "
+        f"both directions together, sum to {total}{standing}, {_BEYOND_INT32}"
+    )
+
+
+def feasibility_refusal(network: FlowNetwork, n: int) -> str | None:
+    """Why ``dinic_csgraph`` refuses the feasibility ``network`` of a flow
+    problem of ``n`` nodes, or ``None`` when it is in its domain.
+
+    The network of :func:`max_flow_refusal`, built from the problem: lower
+    bounds removed, a super-source ``n`` and a super-sink ``n + 1``. The
+    domain, in the terms of the problem, once the lower bounds are removed:
+    between two nodes, the upper minus lower bounds in both directions sum
+    to at most ``2**31 - 1``, the arcs without upper bound standing for the
+    total supply; and so do each supply and each demand.
+    """
+    found = _excess(network)
+    if found is None:
+        return None
+    u, v, total, stand_in = found
+    if u == n:
+        what = f"node {v} has a supply of {total} once the lower bounds are removed"
+    elif v == n + 1:
+        what = f"node {u} has a demand of {total} once the lower bounds are removed"
+    else:
+        standing = (
+            ""
+            if stand_in is None
+            else f", the arcs without upper bound standing for {stand_in}, the "
+            "total supply once the lower bounds are removed"
+        )
+        what = (
+            f"the upper minus lower bounds of the arcs between nodes {u} and {v}, "
+            f"both directions together, sum to {total}{standing}"
+        )
+    return f"dinic_csgraph: {what}, {_BEYOND_INT32}"
+
+
+def pair_matrix(network: FlowNetwork) -> csr_array[np.int32]:
+    """The matrix of the capacities of the pairs of nodes, canonical (rows
+    and columns sorted, no duplicate), in the 32-bit ints SciPy reads."""
+    n, keys = network.n, network.keys
+    indptr = np.zeros(n + 1, dtype=np.int32)
+    np.cumsum(np.bincount(keys // n, minlength=n), dtype=np.int32, out=indptr[1:])
+    data = network.pair_capacity.astype(np.int32)
+    return csr_array((data, (keys % n).astype(np.int32), indptr), shape=(n, n))
+
+
+def max_flow_arrays(network: FlowNetwork) -> MaxFlow:
+    """A maximum flow by SciPy's Dinic, the flow of each arc and the source
+    side of a minimum cut, checked against each other.
+
+    Without checks: a network in the domain of :func:`max_flow_refusal`.
+
+    1. SciPy solves the flow on the pairs of nodes; its flow ``F`` is net
+       (``F[u, v] = -F[v, u]``): the pair ``u -> v`` carries ``max(F[u, v],
+       0)``.
+    2. protee shares it among the arcs of the pair by increasing index,
+       each up to its capacity; a loop carries nothing.
+    3. The source side is the set of the nodes reached from the source in
+       the residual network of that flow, an arc without capacity being
+       always open forward. It is the same for every maximum flow: the
+       smallest source side of a minimum cut.
+    4. The check: the flow is conserved and has SciPy's value, the target
+       is not on the source side, and the arcs that leave it have
+       capacities summing to the value. The flow is then maximum and the
+       cut minimum (weak duality), whatever SciPy did.
+
+    Counters: ``csgraph_calls`` (the maximum flow, the search of the
+    source side, and that of the nodes that the arcs without capacity
+    reach from the source when there are such arcs), ``node_pairs`` (the
+    entries of the matrix of capacities given to SciPy: ordered pairs of
+    distinct nodes joined by an arc) and ``reached_nodes`` (the nodes of
+    the source side).
+
+    Raises
+    ------
+    RuntimeError
+        If the check fails: SciPy's flow is not a maximum flow (never
+        expected in the domain).
+    """
+    n, s, t = network.n, network.source, network.target
+    tails, heads, cap = network.tails, network.heads, network.capacity
+    keys = network.keys
+    found = maximum_flow(pair_matrix(network), s, t, method="dinic")
+    value = int(found.flow_value)
+    net = found.flow
+    entries = np.repeat(np.arange(n, dtype=np.int64), np.diff(net.indptr)) * n
+    entries += net.indices
+    # The entries of SciPy's flow on a pair of the network; the others are
+    # the reverse of a pair, at minus its flow. Its matrix is canonical: a
+    # duplicate entry would break the conservation checked below.
+    at = np.searchsorted(keys, entries)
+    known = at < len(keys)
+    known[known] = keys[at[known]] == entries[known]
+    pair_flow = np.zeros(len(keys), dtype=np.int64)
+    pair_flow[at[known]] = net.data[known]
+    arcs = network.arcs
+    room = np.maximum(pair_flow, 0)[network.group] - network.before
+    flow = np.zeros(len(tails), dtype=np.int64)
+    flow[arcs] = np.clip(room, 0, cap[arcs])
+    balance = np.zeros(n, dtype=np.int64)
+    np.add.at(balance, tails, flow)
+    np.subtract.at(balance, heads, flow)
+    expected = np.zeros(n, dtype=np.int64)
+    expected[s], expected[t] = value, -value
+    open_ahead = network.free | (flow < cap)
+    open_back = flow > 0
+    side = _reached(
+        n,
+        np.concatenate((tails[open_ahead], heads[open_back])),
+        np.concatenate((heads[open_ahead], tails[open_back])),
+        s,
+    )
+    cut = int(np.sum(cap[side[tails] & ~side[heads]], dtype=np.int64))
+    conserved = bool(np.array_equal(balance, expected))
+    if not (conserved and not side[t] and cut == value):
+        raise RuntimeError(
+            f"SciPy's maximum flow is not consistent: value {value}, flow out of "
+            f"the source {int(balance[s])}, conserved {conserved}, target on the "
+            f"source side {bool(side[t])}, cut {cut}"
+        )
+    counters = {
+        "csgraph_calls": network.searches + 2,
+        "node_pairs": len(keys),
+        "reached_nodes": int(np.count_nonzero(side)),
+    }
+    return MaxFlow(
+        value, flow.tolist(), frozenset(np.flatnonzero(side).tolist()), counters
+    )
