@@ -47,9 +47,11 @@ class CsgraphDomainError(ValueError):
 
     SciPy computes in 64-bit floats: the method refuses the numbers it
     would round (a fraction, a decimal, ints whose sums reach ``2**53``),
-    and the method of the same algorithm in pure Python, exact on them,
-    stays available. A ``ValueError``, so that a caller may fall back on
-    that method explicitly.
+    and a method in pure Python, exact on them, stays available: of the
+    same algorithm (``dijkstra`` for ``dijkstra_csgraph``), or of another
+    (``network_simplex`` for the assignment by ``jonker_volgenant``). A
+    ``ValueError``, so that a caller may fall back on that method
+    explicitly.
     """
 
 

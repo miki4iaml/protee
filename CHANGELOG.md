@@ -10,6 +10,15 @@ and this project adheres to
 
 ### Added
 
+- `protee.flow.assignment` and `prepare_assignment`: the assignment problem, each row to one
+  column, on a rectangular cost matrix (`math.inf` for a forbidden pair), with an optional
+  capacity per column. Three named methods: `jonker_volgenant` (SciPy's
+  `linear_sum_assignment`, columns repeated by their capacity; int costs refused beyond its
+  float domain), `network_simplex` (protee's flow, exact on ints of any size, warm start for
+  new costs) and `greedy` (a named rule, rows in order, with a lower bound and its gap). The
+  exact methods return dual values; an infeasible problem returns a `HallSet`, rows whose
+  admitted columns hold fewer places than they are. Result type `Assignment`.
+- `protee.results.HallSet`: the certificate of an infeasible assignment (Hall, 1935).
 - `protee.flow.diagnostics.basis_optimality`: for many cost vectors at once (array
   operations on the optimal spanning tree of a prepared `network_simplex`), whether the
   optimal basis stays optimal, the arcs that break it, and, when it stays optimal, the

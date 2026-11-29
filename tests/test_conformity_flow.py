@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence
 from typing import Literal
 
 import pytest
+from assignment_cases import Matrix, check_hall_set, matrices
 from conformity import check_core, check_options, check_registry
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
@@ -31,6 +32,7 @@ from oracles import (
 )
 
 from protee.flow import (
+    Assignment,
     DisjointPaths,
     Feasibility,
     FlowProblem,
@@ -38,6 +40,7 @@ from protee.flow import (
     InfeasibleCut,
     MaxFlowResult,
     Status,
+    assignment,
     check_feasibility,
     disjoint_paths,
     max_flow,
@@ -61,6 +64,7 @@ from protee.results import GuaranteeKind
 INFOS = {(info.problem, info.name): info for info in methods()}
 MIN_COST = [info.name for info in methods("min_cost_flow")]
 MAX_FLOW = [info.name for info in methods("max_flow")]
+ASSIGNMENT = [info.name for info in methods("assignment")]
 VARIANTS = [
     ("network_simplex", {"pivot_rule": "block_search"}),
     ("network_simplex", {"pivot_rule": "dantzig"}),
@@ -79,6 +83,12 @@ COUNTERS = {
     "successive_shortest_paths": {"augmentations", "dijkstra_runs"},
 }
 FEASIBILITY_COUNTERS = {"feasibility_augmentations", "feasibility_phases"}
+# The counters of each assignment method, as Assignment documents them.
+ASSIGNMENT_COUNTERS = {
+    "jonker_volgenant": {"lsa_calls", "matrix_columns", "dual_passes", "hall_searches"},
+    "network_simplex": {"pivots", "degenerate_pivots", "bound_flips", "hall_searches"},
+    "greedy": {"greedy_choices", "repairs", "hall_searches"},
+}
 TWO_WAYS = Digraph.from_arcs(2, [(0, 1), (1, 0)])
 # One arc cannot carry the supply; a cycle of negative cost and no bound.
 INFEASIBLE = FlowProblem(Digraph.from_arcs(2, [(0, 1)]), upper=(1,), supply=(2, -2))
@@ -100,6 +110,7 @@ def test_registry() -> None:
             "cycle_canceling",
             "successive_shortest_paths",
         ],
+        "assignment": ["jonker_volgenant", "network_simplex", "greedy"],
         "flow_ranges": ["flow_ranges"],
         "unattainable_bounds": ["unattainable_bounds"],
         "optimum_uniqueness": ["optimum_uniqueness"],
@@ -108,8 +119,12 @@ def test_registry() -> None:
     found = {problem: [info.name for info in methods(problem)] for problem in expected}
     assert found == expected
     assert methods() == tuple(info for p in expected for info in methods(p))
+    # Every method is exact, but the named heuristic of the assignment.
     for info in methods():
-        assert info.guarantee.kind is GuaranteeKind.EXACT
+        bounded = (info.problem, info.name) == ("assignment", "greedy")
+        kind = GuaranteeKind.BOUNDED if bounded else GuaranteeKind.EXACT
+        assert info.guarantee.kind is kind, info
+    assert [info.warm_start for info in methods("assignment")] == [False, True, False]
     with pytest.raises(ValueError, match="unknown flow problem 'shortest_paths'"):
         methods("shortest_paths")
 
@@ -118,6 +133,7 @@ def test_registry_options_are_keywords_of_their_functions() -> None:
     # The minimum cost flow methods take their options through **options,
     # checked by prepare against the registry.
     functions: dict[str, Callable[..., object]] = {
+        "assignment": assignment,
         "disjoint_paths": disjoint_paths,
         "flow_ranges": flow_ranges,
         "unattainable_bounds": unattainable_bounds,
@@ -480,6 +496,50 @@ def test_disjoint_paths_fingerprint() -> None:
         "max_flow_augmentations",
         "max_flow_phases",
     }
+
+
+# Assignment
+
+
+@pytest.mark.parametrize("method", ASSIGNMENT)
+@given(case=matrices())
+@settings(max_examples=60)
+def test_assignment_conforms(
+    method: str, case: tuple[Matrix, list[int] | None]
+) -> None:
+    rows, capacity = case
+
+    def run() -> Assignment:
+        return assignment(rows, capacity=capacity, method=method)  # type: ignore[arg-type]
+
+    result = run()
+    check_core(result, INFOS["assignment", method], run)
+    assert dict(result.parameters) == {}
+    assert set(result.counters) == ASSIGNMENT_COUNTERS[method]
+    # SciPy is the engine of jonker_volgenant, whatever the outcome.
+    assert (result.engine is None) == (method != "jonker_volgenant")
+    if result.status is Status.INFEASIBLE:
+        check_hall_set(rows, capacity, result.certificate)
+        return
+    assert result.certificate is None
+    exact = INFOS["assignment", method].guarantee.kind is GuaranteeKind.EXACT
+    assert result.status is (Status.OPTIMAL if exact else Status.FEASIBLE)
+    assert (result.row_duals is not None) == exact
+
+
+def test_assignment_fingerprint() -> None:
+    def run(rows: object, method: str = "network_simplex", **capacity: object) -> str:
+        return assignment(rows, method=method, **capacity).inputs  # type: ignore[arg-type]
+
+    base = run([[4, 1, 3], [2, 0, 5]])
+    assert run(((4, 1, 3), (2, 0, 5))) == base
+    assert run([[4, 1, 3], [2, 0, 5]], capacity=(1, 1, 1)) == base
+    assert run([[4, 1, 3], [2, 0, 5]], capacity=(1, 2, 1)) != base
+    assert run([[4, 1, 3], [2, 0, 4]]) != base
+    others = {run([[4, 1, 3], [2, 0, 5]], method=m) for m in ASSIGNMENT}
+    assert len(others) == 3
+    # Named after its problem: never the fingerprint of a flow result.
+    assert base not in {solve(EXAMPLE, method=m).inputs for m in MIN_COST}
 
 
 # Diagnostics
