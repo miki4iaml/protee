@@ -46,9 +46,11 @@ from protee.flow import (
     solve,
 )
 from protee.flow.diagnostics import (
+    BasisOptimality,
     FlowRanges,
     UnattainableBounds,
     Uniqueness,
+    basis_optimality,
     flow_ranges,
     optimum_uniqueness,
     unattainable_bounds,
@@ -101,6 +103,7 @@ def test_registry() -> None:
         "flow_ranges": ["flow_ranges"],
         "unattainable_bounds": ["unattainable_bounds"],
         "optimum_uniqueness": ["optimum_uniqueness"],
+        "basis_optimality": ["basis_optimality"],
     }
     found = {problem: [info.name for info in methods(problem)] for problem in expected}
     assert found == expected
@@ -118,12 +121,14 @@ def test_registry_options_are_keywords_of_their_functions() -> None:
         "disjoint_paths": disjoint_paths,
         "flow_ranges": flow_ranges,
         "unattainable_bounds": unattainable_bounds,
+        "basis_optimality": basis_optimality,
     }
     for info in methods():
         if info.problem in functions:
             check_options(info, functions[info.problem])
     assert INFOS["flow_ranges", "flow_ranges"].options == ("method", "at_optimum")
     assert INFOS["unattainable_bounds", "unattainable_bounds"].options == ("method",)
+    assert INFOS["basis_optimality", "basis_optimality"].options == ()
 
 
 def test_counter_names_do_not_depend_on_the_outcome() -> None:
@@ -647,3 +652,65 @@ def test_uniqueness_counters_and_fingerprint() -> None:
     wider = FlowProblem(Digraph.from_arcs(1, [(0, 0)]), upper=(3,))
     widened = solve(wider, method="network_simplex")
     assert optimum_uniqueness(wider, widened).inputs != found.inputs
+
+
+@given(
+    problem=problems(),
+    vectors=st.lists(st.lists(st.integers(-4, 6), min_size=9, max_size=9), max_size=4),
+    sense=st.sampled_from([None, "min", "max"]),
+)
+@settings(max_examples=60)
+def test_basis_optimality_conforms(
+    problem: FlowProblem, vectors: list[list[int]], sense: Literal["min", "max"] | None
+) -> None:
+    m = problem.graph.m
+    costs = [v[:m] for v in vectors]
+    if not solve(problem, method="network_simplex").optimal:
+        return
+
+    def run() -> BasisOptimality:
+        # A prepared problem never solved: solved first, then read.
+        prepared = prepare(problem, method="network_simplex")
+        return basis_optimality(prepared, costs, sense=sense)
+
+    result = run()
+    check_core(result, INFOS["basis_optimality", "basis_optimality"], run)
+    assert result.status is Status.OPTIMAL
+    assert result.certificate is None
+    assert dict(result.parameters) == {}
+    assert set(result.counters) == {"vectors", "tree_levels", "priced_arcs"}
+    assert result.counters["vectors"] == len(costs)
+    for field in (result.optimal, result.breaking, result.objective, result.potentials):
+        assert len(field) == len(costs)
+    effective = problem.sense if sense is None else sense
+    for k, cost in enumerate(costs):
+        assert result.optimal[k] == (not result.breaking[k])
+        assert (result.objective[k] is None) == (not result.optimal[k])
+        assert (result.potentials[k] is None) == (not result.optimal[k])
+        vector = problem.with_cost(cost, effective)
+        status, value = networkx_oracle(vector)
+        if result.optimal[k]:
+            assert (status, value) == ("optimal", result.objective[k])
+
+
+def test_basis_optimality_fingerprint() -> None:
+    def run(
+        costs: Sequence[Sequence[int]],
+        sense: Literal["min", "max"] | None = None,
+        problem: FlowProblem = EXAMPLE,
+        **options: str,
+    ) -> BasisOptimality:
+        prepared = prepare(problem, method="network_simplex", **options)
+        return basis_optimality(prepared, costs, sense=sense)
+
+    base = run([(1, 1, 3), (1, 1, 1)])
+    assert run([[1, 1, 3], [1, 1, 1]]).inputs == base.inputs
+    assert run([(1, 1, 3), (1, 1, 1)], "min").inputs == base.inputs
+    assert run([(1, 1, 3)]).inputs != base.inputs
+    assert run([(1, 1, 3), (1, 1, 1)], "max").inputs != base.inputs
+    assert run([(1, 1, 3), (1, 1, 1)], pivot_rule="dantzig").inputs != base.inputs
+    other = EXAMPLE.with_cost((1, 2, 3))
+    assert run([(1, 1, 3), (1, 1, 1)], problem=other).inputs != base.inputs
+    # Named after the diagnostic: never the fingerprint of a solve.
+    assert base.inputs != solve(EXAMPLE, method="network_simplex").inputs
+    assert dict(base.counters) == {"vectors": 2, "tree_levels": 2, "priced_arcs": 2}

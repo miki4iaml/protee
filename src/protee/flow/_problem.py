@@ -47,13 +47,17 @@ def _is_int(x: object) -> bool:
     return isinstance(x, int) and not isinstance(x, bool)
 
 
-def _check_cost(i: int, x: object) -> None:
+def _is_cost(x: object) -> bool:
     """A cost is an int or a finite float."""
-    if (
-        not isinstance(x, int | float)
-        or isinstance(x, bool)
-        or (isinstance(x, float) and not math.isfinite(x))
-    ):
+    return (
+        isinstance(x, int | float)
+        and not isinstance(x, bool)
+        and not (isinstance(x, float) and not math.isfinite(x))
+    )
+
+
+def _check_cost(i: int, x: object) -> None:
+    if not _is_cost(x):
         raise TypeError(f"cost[{i}] must be a finite number, got {x!r}")
 
 

@@ -21,7 +21,8 @@ the inputs.
 - :func:`disjoint_paths`: ``k`` node- or arc-disjoint paths of minimum
   total cost, by a minimum cost flow method (:class:`DisjointPaths`);
 - :mod:`protee.flow.diagnostics`: flow ranges, unattainable bounds,
-  uniqueness of the optimum, each a method of its own.
+  uniqueness of the optimum, optimality of one basis for many cost
+  vectors, each a method of its own.
 
 Provisional API (until version 1.0).
 """

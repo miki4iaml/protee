@@ -71,7 +71,10 @@ What a fingerprint tells:
   differ after a warm start: a problem prepared once
   (`protee.flow.prepare`) and solved again starts from its previous
   solution and, when several optima exist, may return another one, with
-  other counters.
+  other counters. Likewise, `basis_optimality` reads the basis that the
+  last solve of a prepared problem kept: with several optimal bases, the
+  same call may find that a cost vector keeps one and breaks another
+  ([below](#one-basis-many-cost-vectors)).
 - **Callables are left out.** The feasibility test and the cost function
   of conflicts and relaxations (`minimal_conflict`, `minimal_relaxation`,
   `relax_by_tiers`) are not part of the fingerprint: two calls with
@@ -125,6 +128,7 @@ that comes first).
 | routes | `dijkstra_runs`, `settled_nodes`, `scanned_arcs`; `states` of the dynamic programming over waypoints, `candidates` of Yen |
 | `flow_ranges`, `unattainable_bounds` | `solves`, the counters of the flow method they run, `feasibility_augmentations`, `feasibility_phases` |
 | `optimum_uniqueness` | `residual_edges`, `components` |
+| `basis_optimality` | `vectors`, `tree_levels` (the depth of the tree, in array steps), `priced_arcs` |
 | conflicts, relaxations, tiers | `feasibility_tests`: the distinct sets of requirements tested |
 
 The docstring of each result type names its counters.
@@ -135,3 +139,67 @@ order, and so is a NumPy array of numbers, without a list. On a graph of 577 019
 `inputs` (the structure included) took about 13 % of the time of a
 Dijkstra in pure Python, the next readings on the same graph about 5 %; a
 result that is never asked for its fingerprint pays nothing.
+
+## One basis, many cost vectors
+
+A problem weighed in several ways (by day and by night, by several
+stakeholders, under several hypotheses) keeps its graph, bounds and
+supplies; only its costs change. `protee.flow.diagnostics.basis_optimality`
+reads the optimal spanning tree of a problem prepared for
+`network_simplex` and solved, and tests many cost vectors at once, without
+a pivot: for each vector, whether the basis stays optimal, the arcs that
+break it, and, when it stays optimal, the value of its flow and the
+potentials that prove it optimal. Only the vectors that break the basis
+need another solve, with a warm start.
+
+```python
+from protee.flow import FlowProblem, prepare
+from protee.flow.diagnostics import basis_optimality
+from protee.graph import Digraph
+
+# Situations of an equipment: 0 storage, 1 transport, 2 operation,
+# 3 maintenance; an arc is a transition, its flow a number of occurrences.
+transitions = Digraph.from_arcs(
+    4, [(0, 1), (1, 2), (2, 3), (3, 2), (2, 1), (1, 0), (3, 0)]
+)
+profile = FlowProblem(
+    transitions,
+    lower=(1, 0, 1, 0, 0, 0, 0),  # at least one departure, one maintenance
+    upper=(4, None, 3, None, None, None, 2),  # None: no bound given
+    cost=(2, 1, 3, 1, 1, 2, 4),  # the reference weighting
+)
+prepared = prepare(profile, method="network_simplex")
+reference = prepared.solve()
+day = (2, 1, 3, 1, 2, 2, 5)
+night = (3, 1, 2, 1, 1, 2, 1)
+found = basis_optimality(prepared, [day, night])
+```
+
+The reference profile is `(1, 0, 1, 1, 0, 1, 0)`: one round trip between
+storage and transport, one visit to maintenance and back. `found.optimal`
+is `(True, False)`: the day weighting keeps the basis, so the reference
+profile is optimal by day too, of value `found.objective[0] == 8`, with
+`found.potentials[0]` as its certificate. The night weighting breaks it
+on arc 6, maintenance to storage (`found.breaking == ((), (6,))`):
+`prepared.solve(night)` then finds the night profile
+`(1, 1, 1, 0, 0, 0, 1)`, a tour of the four situations, of value 7.
+
+What the answer proves:
+
+- **A basis that stays optimal proves its flow optimal**, for that vector,
+  with the potentials as certificate (complementary slackness): the test
+  is sufficient.
+- **A basis that breaks does not prove the flow suboptimal.** When the
+  basis is degenerate (an arc of the tree at one of its bounds), its flow
+  may stay optimal under another basis; only a solve of that vector
+  settles it.
+- **The answer depends on the basis**, hence on the warm state of the
+  prepared problem: when several optimal bases exist, the costs solved
+  before decide which one the last solve kept.
+
+Int costs are exact, whatever their size (`int64` arrays when the sums
+fit, Python ints beyond); float costs follow the tolerance of the minimum
+cost flow methods. The test
+[`tests/test_basis_optimality.py`](../tests/test_basis_optimality.py)
+runs this example, and checks every answer against a solve of each
+vector by the network simplex and by NetworkX.

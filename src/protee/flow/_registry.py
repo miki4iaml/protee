@@ -213,6 +213,31 @@ OPTIMUM_UNIQUENESS = MethodInfo(
     reference=f"{_AMO}, ch. 9 (reduced cost optimality); Tarjan (1972)",
 )
 
+BASIS_OPTIMALITY = MethodInfo(
+    name="basis_optimality",
+    problem="basis_optimality",
+    summary=(
+        "Reduced costs of many cost vectors at once, by array operations level "
+        "by level of the optimal spanning tree of a network simplex prepared "
+        "and solved: for each vector, whether the potentials of the tree still "
+        "prove the flow of the basis optimal, and the arcs that break it; no "
+        "pivot."
+    ),
+    guarantee=_exact(
+        "for each cost vector, whether the optimal basis stays optimal (exact "
+        "for int costs); a basis that stays optimal proves its flow optimal, a "
+        "basis that breaks may still carry an optimal flow (degeneracy)"
+    ),
+    complexity=(
+        "O(K (n + m)) array operations for K cost vectors, in d steps for a "
+        "tree of depth d, plus O(K m) to check the vectors"
+    ),
+    reference=(
+        f"{_AMO}, ch. 9 (reduced cost optimality) and ch. 11 (network simplex); "
+        "Dantzig, Linear Programming and Extensions (1963)"
+    ),
+)
+
 _REGISTRY: tuple[MethodInfo, ...] = (
     *MIN_COST_FLOW.values(),
     *MAX_FLOW.values(),
@@ -221,6 +246,7 @@ _REGISTRY: tuple[MethodInfo, ...] = (
     FLOW_RANGES,
     UNATTAINABLE_BOUNDS,
     OPTIMUM_UNIQUENESS,
+    BASIS_OPTIMALITY,
 )
 
 PROBLEMS: tuple[str, ...] = tuple(dict.fromkeys(info.problem for info in _REGISTRY))
@@ -237,8 +263,8 @@ def methods(problem: str | None = None) -> tuple[MethodInfo, ...]:
         ``"feasibility"`` (:func:`check_feasibility`), ``"disjoint_paths"``
         (:func:`disjoint_paths`), or a diagnostic of
         :mod:`protee.flow.diagnostics`: ``"flow_ranges"``,
-        ``"unattainable_bounds"``, ``"optimum_uniqueness"``. Every method of
-        every problem by default.
+        ``"unattainable_bounds"``, ``"optimum_uniqueness"``,
+        ``"basis_optimality"``. Every method of every problem by default.
 
     Returns
     -------
