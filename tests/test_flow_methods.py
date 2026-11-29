@@ -19,6 +19,7 @@ from oracles import (
     same_value,
 )
 
+from protee._csgraph import CsgraphDomainError
 from protee.flow import (
     FlowProblem,
     FlowResult,
@@ -43,9 +44,14 @@ PURE_VARIANTS = [
     ("cycle_canceling", {}),
     ("successive_shortest_paths", {}),
 ]
-# The methods in pure Python are exact on ints of any size; the method
-# backed by SciPy, on its domain (tests/test_flow_ssp_csgraph.py).
-VARIANTS = [*PURE_VARIANTS, ("successive_shortest_paths_csgraph", {})]
+# The methods in pure Python are exact on ints of any size; the methods
+# backed by SciPy, on their domain (tests/test_flow_ssp_csgraph.py,
+# tests/test_flow_highs.py).
+VARIANTS = [
+    *PURE_VARIANTS,
+    ("successive_shortest_paths_csgraph", {}),
+    ("highs", {}),
+]
 
 
 def check_optimal(problem: FlowProblem, result: FlowResult) -> None:
@@ -84,7 +90,8 @@ def test_methods_agree_with_networkx(
         check_certificate(problem, result)
 
 
-@pytest.mark.parametrize("method", METHODS)
+# Never highs against itself: highspy is HiGHS, the engine of highs.
+@pytest.mark.parametrize("method", [m for m in METHODS if m != "highs"])
 @given(problem=problems(float_costs=True))
 @settings(max_examples=80)
 def test_methods_agree_with_highs_on_float_costs(
@@ -247,8 +254,9 @@ def test_method_choice_is_explicit() -> None:
         "cycle_canceling",
         "successive_shortest_paths",
         "successive_shortest_paths_csgraph",
+        "highs",
     ]
-    assert methods()[:4] == methods("min_cost_flow")
+    assert methods()[:5] == methods("min_cost_flow")
     assert methods("min_cost_flow")[0].warm_start
 
 
@@ -274,13 +282,18 @@ def test_float_costs_too_large_for_float_sums_are_refused(
     assert prepared.solve().status is Status.UNBOUNDED
     with pytest.raises(ValueError, match=LIMIT):
         prepared.solve((-1e306,) * 100)
-    # Int costs of the same size are exact: unbounded, with its cycle.
+    # Int costs of the same size are exact: unbounded, with its cycle. highs
+    # computes in floats, and refuses them before seeking the cycle.
     exact = p.with_cost((-(10**306),) * 100)
-    found = solve(exact, method=method, **options)
-    assert found.status is Status.UNBOUNDED
-    check_certificate(exact, found)
-    assert isinstance(found.certificate, NegativeCycle)
-    assert found.certificate.weight == -(10**308)
+    if method == "highs":
+        with pytest.raises(CsgraphDomainError, match="use network_simplex"):
+            solve(exact, method=method, **options)
+    else:
+        found = solve(exact, method=method, **options)
+        assert found.status is Status.UNBOUNDED
+        check_certificate(exact, found)
+        assert isinstance(found.certificate, NegativeCycle)
+        assert found.certificate.weight == -(10**308)
     # Just within the limit, the float sums are safe: unbounded, with a
     # valid cycle; just beyond it, refused.
     square = Digraph.from_arcs(4, [(v, (v + 1) % 4) for v in range(4)])

@@ -114,7 +114,8 @@ class FlowRanges(ResultCore):
     :class:`~protee.flow.FlowResult`: ``pivots``, ``degenerate_pivots``
     and ``bound_flips``, or ``cycles_canceled`` and ``bellman_ford_runs``,
     or ``augmentations`` and ``dijkstra_runs``, or ``augmentations`` and
-    ``csgraph_calls``); and ``feasibility_augmentations`` and
+    ``csgraph_calls``, or ``lp_solves``, ``lp_rows``, ``lp_columns`` and
+    ``lp_nonzeros``); and ``feasibility_augmentations`` and
     ``feasibility_phases`` of the feasibility check (Dinic) that comes
     first over the feasible flows, zero at the optimum. ``inputs`` covers
     the problem; ``engine`` is that of the flow method (SciPy and its
@@ -264,8 +265,9 @@ class UnattainableBounds(ResultCore):
     ``solves``, the counters of the flow method (``pivots``,
     ``degenerate_pivots`` and ``bound_flips``, or ``cycles_canceled`` and
     ``bellman_ford_runs``, or ``augmentations`` and ``dijkstra_runs``, or
-    ``augmentations`` and ``csgraph_calls``), ``feasibility_augmentations``
-    and ``feasibility_phases``. ``inputs`` covers the problem; ``engine``
+    ``augmentations`` and ``csgraph_calls``, or ``lp_solves``, ``lp_rows``,
+    ``lp_columns`` and ``lp_nonzeros``), ``feasibility_augmentations`` and
+    ``feasibility_phases``. ``inputs`` covers the problem; ``engine``
     is that of the flow method, outside it.
     """
 

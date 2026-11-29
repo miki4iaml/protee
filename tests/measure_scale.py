@@ -7,7 +7,7 @@ does not collect it.
 
 Run from the root of the repository::
 
-    uv run python tests/measure_scale.py [--passes 3] [--small] [--varied]
+    uv run python tests/measure_scale.py [--passes 3] [--small] [--varied] [--highs]
 
 It prints Markdown tables, for ``docs/scale.md``: the median time of each
 step over the passes, the size of the array view, the peak memory of the
@@ -19,7 +19,9 @@ flows have unit capacities; ``--varied`` adds capacities drawn from 1 to
 3 disjoint paths of minimum length (by arcs, by nodes) are measured each
 in a process of their own, which generates the graph and runs one
 method: its peak memory is that of the method on the graph, the graph
-included (the checkpoint of the lot: 5 s and 500 MB).
+included (the checkpoint of the lot: 5 s and 500 MB). ``--highs`` adds
+them by ``highs``, the linear program solved by HiGHS: over two minutes a
+pass by the arcs on the reference graph.
 """
 
 from __future__ import annotations
@@ -172,6 +174,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--passes", type=int, default=3)
     parser.add_argument("--small", action="store_true")
     parser.add_argument("--varied", action="store_true")
+    parser.add_argument("--highs", action="store_true")
     parser.add_argument(
         "--paths", nargs=3, metavar=("SIZE", "METHOD", "DISJOINT"), help="internal"
     )
@@ -247,21 +250,29 @@ def main(argv: Sequence[str] | None = None) -> None:
             f"| {seconds(alone)} | {seconds(backed)} | {pure / backed:.1f} |"
         )
 
-    paths = []
+    paths: list[str] = []
+    by_highs: list[str] = []
     for disjoint in ("arcs", "nodes"):
-        measured = {m: measure_paths(which, m, disjoint, passes) for m in DISJOINT}
-        pure_paths, backed_paths = (measured[m] for m in DISJOINT)
-        assert (backed_paths["status"], backed_paths["cost"]) == (
-            pure_paths["status"],
-            pure_paths["cost"],
-        )
-        timed = [float(str(measured[m]["seconds"])) for m in DISJOINT]
-        peaks = [int(str(measured[m]["peak"])) / 2**20 for m in DISJOINT]
-        paths.append(
-            f"| 3 disjoint paths, by {disjoint} (length {pure_paths['cost']:,} dm) "
-            f"| {seconds(timed[0])}, {peaks[0]:.0f} MiB "
-            f"| {seconds(timed[1])}, {peaks[1]:.0f} MiB | {timed[0] / timed[1]:.1f} |"
-        )
+        methods = (*DISJOINT, "highs") if args.highs else DISJOINT
+        measured = {m: measure_paths(which, m, disjoint, passes) for m in methods}
+        pure_paths = measured[DISJOINT[0]]
+        for m in methods[1:]:
+            assert (measured[m]["status"], measured[m]["cost"]) == (
+                pure_paths["status"],
+                pure_paths["cost"],
+            )
+        timed = {m: float(str(measured[m]["seconds"])) for m in methods}
+        peaks = {m: int(str(measured[m]["peak"])) / 2**20 for m in methods}
+        first = DISJOINT[0]
+        for other, table in ((DISJOINT[1], paths), ("highs", by_highs)):
+            if other in measured:
+                table.append(
+                    f"| 3 disjoint paths, by {disjoint} (length "
+                    f"{pure_paths['cost']:,} dm) "
+                    f"| {seconds(timed[first])}, {peaks[first]:.0f} MiB "
+                    f"| {seconds(timed[other])}, {peaks[other]:.0f} MiB "
+                    f"| {timed[first] / timed[other]:.2f} |"
+                )
 
     print(
         f"Graph: {g.n:,} nodes, {g.m:,} arcs (road_like, seed {SEED}), "
@@ -293,9 +304,18 @@ def main(argv: Sequence[str] | None = None) -> None:
         "| successive_shortest_paths_csgraph | Pure Python / csgraph |"
     )
     print("|---|---|---|---|")
-    for row in paths:
-        print(row)
+    for line in paths:
+        print(line)
     print()
+    if by_highs:
+        print(
+            "| Computation | successive_shortest_paths (pure Python) | highs "
+            "| Pure Python / highs |"
+        )
+        print("|---|---|---|---|")
+        for line in by_highs:
+            print(line)
+        print()
     print(
         f"Median of {passes} passes; the array view built before. The disjoint "
         "paths: each method in a process of its own, with the peak memory of "

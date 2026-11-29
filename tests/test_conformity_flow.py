@@ -72,6 +72,7 @@ VARIANTS = [
     ("cycle_canceling", {}),
     ("successive_shortest_paths", {}),
     ("successive_shortest_paths_csgraph", {}),
+    ("highs", {}),
 ]
 TRIANGLE = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
 EXAMPLE = FlowProblem(TRIANGLE, upper=(2, 2, 1), cost=(1, 1, 3), supply=(3, 0, -3))
@@ -84,11 +85,12 @@ COUNTERS = {
     "cycle_canceling": {"cycles_canceled", "bellman_ford_runs"},
     "successive_shortest_paths": {"augmentations", "dijkstra_runs"},
     "successive_shortest_paths_csgraph": {"augmentations", "csgraph_calls"},
+    "highs": {"lp_solves", "lp_rows", "lp_columns", "lp_nonzeros"},
 }
 # The minimum cost flow methods backed by SciPy: SciPy is their engine, and
 # SciPy's Dinic supports them (their cut of infeasibility, their count of
 # disjoint paths); Dinic in pure Python supports the others.
-BY_SCIPY = {"successive_shortest_paths_csgraph"}
+BY_SCIPY = {"successive_shortest_paths_csgraph", "highs"}
 FEASIBILITY_COUNTERS = {"feasibility_augmentations", "feasibility_phases"}
 # The counters of each assignment method, as Assignment documents them.
 ASSIGNMENT_COUNTERS = {
@@ -117,6 +119,7 @@ def test_registry() -> None:
             "cycle_canceling",
             "successive_shortest_paths",
             "successive_shortest_paths_csgraph",
+            "highs",
         ],
         "max_flow": ["dinic", "dinic_csgraph", "edmonds_karp"],
         "feasibility": ["dinic", "dinic_csgraph", "edmonds_karp"],
@@ -125,6 +128,7 @@ def test_registry() -> None:
             "cycle_canceling",
             "successive_shortest_paths",
             "successive_shortest_paths_csgraph",
+            "highs",
         ],
         "assignment": ["jonker_volgenant", "network_simplex", "greedy"],
         "flow_ranges": ["flow_ranges"],
@@ -652,6 +656,8 @@ def test_unattainable_bounds_conform(flow_method: str, problem: FlowProblem) -> 
     assert unattainable_bounds(problem, **result.parameters) == result  # type: ignore[arg-type]
     assert result.status is result.ranges.status
     assert dict(result.counters) == dict(result.ranges.counters)
+    assert result.engine == result.ranges.engine
+    assert (result.engine is None) == (flow_method not in BY_SCIPY)
     flows = all_flows(problem)
     if result.status is not Status.OPTIMAL:
         assert not flows

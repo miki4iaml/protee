@@ -55,7 +55,8 @@ class DisjointPaths(ResultCore):
     ``counters``: those of the flow method, the same names whatever the
     outcome (``pivots``, ``degenerate_pivots`` and ``bound_flips``, or
     ``cycles_canceled`` and ``bellman_ford_runs``, or ``augmentations``
-    and ``dijkstra_runs``, or ``augmentations`` and ``csgraph_calls``: see
+    and ``dijkstra_runs``, or ``augmentations`` and ``csgraph_calls``, or
+    ``lp_solves``, ``lp_rows``, ``lp_columns`` and ``lp_nonzeros``: see
     :class:`~protee.flow.FlowResult`), plus those of the maximum flow that
     counts the disjoint paths, prefixed by ``max_flow_``. That maximum
     flow follows the family of the method: Dinic in pure Python for a
@@ -171,14 +172,18 @@ def disjoint_paths(
         the method is unknown. For ``successive_shortest_paths_csgraph``,
         int costs whose sum, times 3, reaches ``2**53`` raise a subclass of
         ``ValueError`` (``CsgraphDomainError``) that points to
-        ``successive_shortest_paths``, exact on them.
+        ``successive_shortest_paths``, exact on them; for ``highs``, int
+        costs whose absolute sum reaches ``2**53``, pointing to
+        ``network_simplex``.
 
     Notes
     -----
     The paths of ``successive_shortest_paths_csgraph`` depend on the
     inputs only, not on the version of SciPy (see
     :func:`~protee.flow.solve`); so do ``max_paths`` and the cut of an
-    infeasible problem, which ``dinic_csgraph`` finds.
+    infeasible problem, which ``dinic_csgraph`` finds. Those of ``highs``,
+    when several sets of paths have the least cost, may change with the
+    version of SciPy or the platform; their cost does not.
     """
     if disjoint not in ("nodes", "arcs"):
         raise ValueError(f"disjoint must be 'nodes' or 'arcs', got {disjoint!r}")

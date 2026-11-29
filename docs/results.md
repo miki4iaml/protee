@@ -90,9 +90,9 @@ What a fingerprint tells:
   a result replays only under the same context.
 
 A method backed by an external engine (`dijkstra_csgraph`, `dinic_csgraph`,
-the minimum cost flow method `successive_shortest_paths_csgraph`, and the
-assignment method `jonker_volgenant`, which call SciPy) is deterministic
-for a given version of that engine. Its result records that version in
+the minimum cost flow methods `successive_shortest_paths_csgraph` and
+`highs`, and the assignment method `jonker_volgenant`, which call SciPy) is
+deterministic for a given version of that engine. Its result records that version in
 `engine`, outside `inputs`: two results that differ only by their engine
 share their fingerprint, and do not compare equal. Their status, value
 and certificates do not depend on the engine; a solution among several
@@ -107,12 +107,16 @@ canonical tree of SciPy's distances, to the target of least distance, then
 of least index: as for `dijkstra_csgraph`, every field but `engine` is the
 same whatever the version of SciPy; when several optima exist, the flow
 may differ from that of the pure-Python `successive_shortest_paths`, never
-the optimal value. For `jonker_volgenant`, the assignment, and the dual
-values protee derives from it, may change with the version of SciPy when
-several optima exist; its cost and its Hall set do not.
+the optimal value. For `highs`, the flow and the potentials are those of
+the basis where HiGHS stops: when several optima exist, they may change
+with the version of SciPy or with the platform; the optimal value does
+not, nor do the improving cycle and the violated cut, which protee finds
+itself. For `jonker_volgenant`, the assignment, and the dual values protee
+derives from it, may change with the version of SciPy when several optima
+exist; its cost and its Hall set do not.
 
-A minimum cost flow method backed by SciPy is supported by SciPy's maximum
-flow: the cut of an infeasible problem, and the count of disjoint paths,
+A minimum cost flow method backed by SciPy (`successive_shortest_paths_csgraph`,
+`highs`) is supported by SciPy's maximum flow: the cut of an infeasible problem, and the count of disjoint paths,
 come from `dinic_csgraph`, or from `dinic` when the bounds or the supplies
 are beyond the domain of `dinic_csgraph` (`Feasibility.method` names the
 one that ran). `disjoint_paths` and the diagnostics that run such a method
@@ -153,6 +157,7 @@ that comes first).
 |---|---|
 | minimum cost flow | `pivots`, `degenerate_pivots`, `bound_flips` (network simplex); `cycles_canceled`, `bellman_ford_runs` (cycle canceling); `augmentations`, `dijkstra_runs` (successive shortest paths) |
 | minimum cost flow by `successive_shortest_paths_csgraph` | `augmentations`, `csgraph_calls` (two per augmentation, the distances and the depths of the tree; protee's work around SciPy, not comparable with `dijkstra_runs`) |
+| minimum cost flow by `highs` | `lp_solves`, `lp_rows`, `lp_columns`, `lp_nonzeros` (the linear program protee gives HiGHS, and its size; not comparable with the others) |
 | maximum flow, feasibility | `augmentations`, `phases` (`dinic`, `edmonds_karp`) |
 | maximum flow, feasibility by `dinic_csgraph` | `csgraph_calls`, `node_pairs`, `reached_nodes` (protee's work around SciPy; not comparable with `dinic`) |
 | disjoint paths | the counters of the flow method, and those of the maximum flow that counts the paths, prefixed by `max_flow_`: `max_flow_augmentations`, `max_flow_phases` (`dinic`, for a method in pure Python); `max_flow_csgraph_calls`, `max_flow_node_pairs`, `max_flow_reached_nodes` (`dinic_csgraph`, for a method backed by SciPy) |
