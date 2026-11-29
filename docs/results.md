@@ -92,10 +92,15 @@ NumPy boolean, integer or float (`float32` included) counts as the Python
 number of the same value, alone or in a list: NumPy weights fingerprint
 like the list of the same numbers. A NumPy `datetime64` or `timedelta64`
 counts by its dtype, unit included, and its number of units, never as a
-number. An input of another type (a `range` or another sequence, a
-`bytes` key of `replacement_paths`, an instance of an ordinary class, a
-`numpy.longdouble`) does not prevent the computation, but reading
-`inputs` then raises a `TypeError` that names the type.
+number. A NumPy array of one dimension counts as the list of its values,
+whatever its dtype or byte order (an `int8` and an `int64` array of the
+same values are the same input), and is hashed from its bytes; an array of
+more dimensions counts by its shape and its values in C order. An input of
+another type (a `range` or another sequence, a `bytes` key of
+`replacement_paths`, an instance of an ordinary class, a
+`numpy.longdouble`, an array of complex numbers) does not prevent the
+computation, but reading `inputs` then raises a `TypeError` that names the
+type.
 
 A result is a value: it compares by its fields (not by `inputs`), hashes,
 pickles (it can be returned by a worker process) and copies; its
@@ -126,7 +131,7 @@ The docstring of each result type names its counters.
 
 The fingerprint itself is cheap: a list or tuple of floats only, or of
 integers only (NumPy's included), is hashed by its bytes in little-endian
-order. On a graph of 577 019 arcs, the first reading of
+order, and so is a NumPy array of numbers, without a list. On a graph of 577 019 arcs, the first reading of
 `inputs` (the structure included) took about 13 % of the time of a
 Dijkstra in pure Python, the next readings on the same graph about 5 %; a
 result that is never asked for its fingerprint pays nothing.

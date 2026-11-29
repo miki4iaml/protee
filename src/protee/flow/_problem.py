@@ -5,15 +5,42 @@
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
-from typing import Literal
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
+from protee._numbers import python_numbers
 from protee.graph import Digraph
 
 type Number = int | float
 type Sense = Literal["min", "max"]
+
+
+class _Omitted(tuple[Any, ...]):
+    """The default of the sequences of :class:`FlowProblem`: an empty tuple
+    that no caller passes, so that an omitted argument takes its default
+    while a sequence given, even empty, is checked."""
+
+    __slots__ = ()
+
+
+_OMITTED: Any = _Omitted()
+
+
+def _given[T](values: Sequence[T] | None, default: Sequence[T]) -> Sequence[T]:
+    """``default`` for an omitted argument (or ``None``); otherwise
+    ``values``, NumPy numbers read as the Python numbers of the same
+    values."""
+    if values is _OMITTED or values is None:
+        return default
+    return python_numbers(values)
+
+
+def _check_sense(sense: object) -> None:
+    if sense not in ("min", "max"):
+        raise ValueError(f"sense must be 'min' or 'max', got {sense!r}")
 
 
 def _is_int(x: object) -> bool:
@@ -111,8 +138,10 @@ class FlowProblem:
     Raises
     ------
     ValueError
-        If a size is wrong, a lower bound exceeds its upper bound, the
-        supplies do not sum to zero, or, when a cost is a float, an int
+        If a size is wrong (a sequence given has one value per arc, or per
+        node for the supplies: an empty one is refused unless the graph
+        has no arc, or no node), a lower bound exceeds its upper bound,
+        the supplies do not sum to zero, or, when a cost is a float, an int
         cost is beyond the float range or the absolute costs sum beyond
         it (the float cost of a path or a cycle could overflow).
     TypeError
@@ -125,29 +154,35 @@ class FlowProblem:
     constraint matrix is totally unimodular); every method of
     :mod:`protee.flow` returns one.
 
+    An omitted argument, or ``None``, takes its default; a sequence given,
+    even empty, has one value per arc (per node for the supplies). NumPy
+    arrays, and NumPy numbers in a sequence, are read as the Python
+    numbers of the same values: a NumPy integer as an int, exactly, a
+    NumPy float as a float (``math.inf`` or ``numpy.inf`` for no upper
+    bound). The problem keeps tuples of Python numbers.
+
     Provisional API (until version 1.0).
     """
 
     graph: Digraph
-    lower: Sequence[int] = field(default=(), kw_only=True)
-    upper: Sequence[int | None] = field(default=(), kw_only=True)
-    cost: Sequence[Number] = field(default=(), kw_only=True)
-    supply: Sequence[int] = field(default=(), kw_only=True)
+    lower: Sequence[int] = field(default=_OMITTED, kw_only=True)
+    upper: Sequence[int | None] = field(default=_OMITTED, kw_only=True)
+    cost: Sequence[Number] = field(default=_OMITTED, kw_only=True)
+    supply: Sequence[int] = field(default=_OMITTED, kw_only=True)
     sense: Sense = field(default="min", kw_only=True)
 
     def __post_init__(self) -> None:
         g = self.graph
-        lower = _integers("lower", self.lower or (0,) * g.m, g.m)
-        upper = _uppers(self.upper or (None,) * g.m, g.m)
-        cost = _costs(self.cost or (0,) * g.m, g.m)
-        supply = _integers("supply", self.supply or (0,) * g.n, g.n)
+        lower = _integers("lower", _given(self.lower, (0,) * g.m), g.m)
+        upper = _uppers(_given(self.upper, (None,) * g.m), g.m)
+        cost = _costs(_given(self.cost, (0,) * g.m), g.m)
+        supply = _integers("supply", _given(self.supply, (0,) * g.n), g.n)
         for a, (lo, hi) in enumerate(zip(lower, upper, strict=True)):
             if hi is not None and lo > hi:
                 raise ValueError(f"arc {a}: lower bound {lo} exceeds upper bound {hi}")
         if sum(supply) != 0:
             raise ValueError(f"the supplies must sum to zero, not {sum(supply)}")
-        if self.sense not in ("min", "max"):
-            raise ValueError(f"sense must be 'min' or 'max', got {self.sense!r}")
+        _check_sense(self.sense)
         object.__setattr__(self, "lower", lower)
         object.__setattr__(self, "upper", upper)
         object.__setattr__(self, "cost", cost)
@@ -166,14 +201,59 @@ class FlowProblem:
     def with_cost(
         self, cost: Sequence[Number], sense: Sense | None = None
     ) -> FlowProblem:
-        """Same graph, bounds and supplies, with other costs (and sense)."""
-        return replace(
-            self, cost=tuple(cost), sense=self.sense if sense is None else sense
-        )
+        """Same graph, bounds and supplies, with other costs (and sense).
+
+        Only the costs and the sense are checked, as the constructor
+        checks them: the bounds and the supplies, already checked, are
+        kept as they are, so that a problem prepared once is solved again
+        for many cost vectors in time linear in the number of arcs.
+
+        Parameters
+        ----------
+        cost : sequence of int or float
+            One cost per arc (NumPy numbers read as Python numbers).
+        sense : {"min", "max"}, optional
+            The sense of the problem by default.
+
+        Returns
+        -------
+        FlowProblem
+
+        Raises
+        ------
+        ValueError
+            If there is not one cost per arc (an empty sequence included,
+            unless the graph has no arc), the sense is unknown, or, when a
+            cost is a float, an int cost is beyond the float range or the
+            absolute costs sum beyond it.
+        TypeError
+            If a cost is not a finite number.
+        """
+        sense = self.sense if sense is None else sense
+        _check_sense(sense)
+        checked = _costs(python_numbers(cost), self.graph.m)
+        new = copy.copy(self)  # no __post_init__: nothing else to check
+        object.__setattr__(new, "cost", checked)
+        object.__setattr__(new, "sense", sense)
+        return new
 
     def objective(self, flow: Sequence[int]) -> Number:
-        """Value ``sum(cost[a] * flow[a])`` of a flow."""
-        return sum(c * x for c, x in zip(self.cost, flow, strict=True))
+        """Value ``sum(cost[a] * flow[a])`` of a flow.
+
+        Raises
+        ------
+        ValueError
+            If, with a float cost, the value is beyond the float range;
+            int costs give the exact value, whatever its size.
+        """
+        flow = python_numbers(flow)
+        value = sum(c * x for c, x in zip(self.cost, flow, strict=True))
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(
+                "the objective of the flow is beyond the float range: "
+                "the float costs times the flow overflow"
+            )
+        return value
 
     def violations(self, flow: Sequence[int]) -> list[str]:
         """Describe every bound or conservation constraint a flow violates.
@@ -186,6 +266,7 @@ class FlowProblem:
         g = self.graph
         if len(flow) != g.m:
             return [f"expected {g.m} arc flows, got {len(flow)}"]
+        flow = python_numbers(flow)
         found = []
         for a, x in enumerate(flow):
             hi = self.upper[a]

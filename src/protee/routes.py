@@ -15,8 +15,9 @@
   (extracted from images, for example).
 
 Every function takes ``excluded`` arcs, ignored as if removed. Weights
-are non-negative, as for :func:`protee.paths.dijkstra`; results are
-deterministic.
+are non-negative, as for :func:`protee.paths.dijkstra`, and NumPy weights
+(or reliabilities) are read as the Python numbers of the same values;
+results are deterministic.
 
 Every function that solves (all but :func:`overlap`) returns a result
 built on :class:`~protee.results.ResultCore` (see :func:`methods`). When
@@ -37,6 +38,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, overload
 
+from protee._numbers import python_number, python_numbers
 from protee.graph import Digraph
 from protee.paths import (
     _check_nonnegative,
@@ -540,6 +542,7 @@ def waypoint_route(
     k = len(waypoints)
     if order == "free" and k > MAX_FREE_WAYPOINTS:
         raise ValueError(f"{k} waypoints in free order: at most {MAX_FREE_WAYPOINTS}")
+    weight = python_numbers(weight)
     skip = _skip(graph, excluded)
     total = _check_nonnegative(graph, weight, skip)
     if total is not None and not math.isfinite((k + 1) * total):
@@ -712,6 +715,7 @@ def k_shortest_paths(
     """
     if k < 1:
         raise ValueError(f"k must be at least 1, got {k}")
+    weight = python_numbers(weight)
     skip = _skip(graph, excluded)
     _check_nonnegative(graph, weight, skip)
     _node(graph, source, "source")
@@ -821,6 +825,7 @@ def replacement_paths(
     replacement costs the most (``None`` meaning disconnection).
     """
     groups = _groups(graph, key)
+    weight = python_numbers(weight)
     skip = _skip(graph, excluded)
     _check_nonnegative(graph, weight, skip)
     _node(graph, source, "source")
@@ -878,10 +883,10 @@ def overlap(
         return a if key is None else key[a]
 
     used = {k(a) for a in second}
-    total = sum(weight[a] for a in first)
+    total = sum(python_number(weight[a]) for a in first)
     if total == 0:
         return 0.0
-    shared = sum(weight[a] for a in first if k(a) in used)
+    shared = sum(python_number(weight[a]) for a in first if k(a) in used)
     return shared / total
 
 
@@ -929,6 +934,7 @@ def most_reliable_path(
     """
     if len(reliability) != graph.m:
         raise ValueError(f"expected {graph.m} reliabilities, got {len(reliability)}")
+    reliability = python_numbers(reliability)
     for a, p in enumerate(reliability):
         if not 0 <= p <= 1:
             raise ValueError(f"the reliability of arc {a} is not in [0, 1]: {p}")

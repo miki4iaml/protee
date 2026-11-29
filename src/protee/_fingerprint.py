@@ -10,8 +10,10 @@ that need none of them stay light.
 A list or tuple of floats only, or of integers only that fit in 64 bits,
 is hashed by its bytes in little-endian order, whatever the machine;
 NumPy's integers and floats count as the Python numbers of the same value.
-The weights of a large graph are hashed in a few milliseconds, where one
-tagged JSON item per number took longer than a shortest path computation.
+A NumPy array of one dimension counts as the list of its values, hashed
+from its own bytes, without a list. The weights of a large graph are
+hashed in a few milliseconds, where one tagged JSON item per number took
+longer than a shortest path computation.
 """
 
 from __future__ import annotations
@@ -76,6 +78,55 @@ def _packed(items: Sequence[Any]) -> dict[str, str] | None:
     return {_TAGS[code]: hashlib.sha256(packed.tobytes()).hexdigest()}
 
 
+def _array_values(np: Any, flat: Any) -> Any:
+    """The canonical form of the list of the items of ``flat``, a NumPy
+    array of one dimension, computed from its bytes for numbers: the
+    digest of the same bytes as :func:`_packed`, the items converted
+    exactly to 64-bit little-endian integers or floats."""
+    kind = flat.dtype.kind
+    if flat.size == 0:
+        return []
+    if kind in "iu":
+        if kind == "u" and flat.max() > np.iinfo(np.int64).max:
+            return flat.tolist()  # beyond 64 bits: item by item, as a list
+        code, dtype = "q", "<i8"
+    elif kind == "f":
+        code, dtype = "d", "<f8"
+    else:
+        # Booleans and strings, as their Python values; objects, dates and
+        # durations, item by item: what a list of them gives.
+        values = flat.tolist() if kind in ("b", "U") else list(flat)
+        return _canonical(values)
+    data = np.ascontiguousarray(flat, dtype=dtype).tobytes()
+    return {_TAGS[code]: hashlib.sha256(data).hexdigest()}
+
+
+def _ndarray(np: Any, x: Any) -> Any:
+    """The canonical form of a NumPy array: that of the list of its values
+    for one dimension, whatever its dtype (``int8`` or ``int64``, byte
+    order); with more dimensions (or none), its shape and its values in C
+    order.
+
+    Raises
+    ------
+    TypeError
+        For a dtype whose values have no canonical form: complex numbers,
+        ``longdouble``, bytes, structured values.
+    """
+    # longdouble (code g), 8 bytes on some machines and more on others, is
+    # refused on every machine, as its scalars are; the message names the
+    # type of the items, as its dtype may print float64.
+    if x.dtype.kind not in "biufUOMm" or x.dtype.char == "g":
+        raise TypeError(
+            f"no canonical form for a NumPy array of numpy."
+            f"{x.dtype.type.__name__}: supported are {_SUPPORTED}"
+        )
+    values = _array_values(np, x.reshape(-1))
+    if x.ndim == 1:
+        return values
+    return {"shape": list(x.shape), "values": values}
+
+
 def _exact_number(x: Any) -> dict[str, Any] | None:
     """The tagged exact form of a fraction or a decimal, ``None`` for any
     other object: a fraction by its lowest terms; a decimal by its sign,
@@ -94,8 +145,9 @@ def _exact_number(x: Any) -> dict[str, Any] | None:
 
 _SUPPORTED = (
     "None, bool, str, int, float, Fraction, Decimal, enums, mappings, "
-    "lists and tuples, sets, dataclasses, Digraph, NumPy arrays, NumPy "
-    "booleans, integers, floats (not longdouble), datetime64 and timedelta64"
+    "lists and tuples, sets, dataclasses, Digraph, NumPy booleans, integers, "
+    "floats (not longdouble), datetime64 and timedelta64, and NumPy arrays "
+    "of them, of strings or of objects"
 )
 
 
@@ -140,7 +192,7 @@ def _canonical(x: Any) -> Any:
     np = sys.modules.get("numpy")
     if np is not None:
         if isinstance(x, np.ndarray):
-            return {"ndarray": str(x.dtype), "values": _canonical(x.tolist())}
+            return _ndarray(np, x)
         if isinstance(x, np.generic):
             return _numpy_scalar(np, x)
     exact = _exact_number(x)
@@ -189,14 +241,18 @@ def fingerprint(*objects: object) -> str:
     float (``float32`` included) counts as the Python number of the same
     value, alone or in a list; a ``numpy.datetime64`` or
     ``numpy.timedelta64`` by its dtype, unit included, and its count of
-    units.
+    units. A NumPy array of one dimension counts as the list of its
+    values, whatever its dtype or byte order (``int8`` and ``int64``
+    arrays of the same values are the same input); an array of more
+    dimensions, or of none, by its shape and its values in C order.
 
     Raises
     ------
     TypeError
         If an object has no canonical form (``bytes``, a ``range``, an
         instance of an ordinary class, ``numpy.longdouble``, a complex
-        number...); the message names its type.
+        number, a NumPy array of such values or of structured values...);
+        the message names its type, or the type of the items of the array.
     """
     return _digest([_canonical(o) for o in objects])
 

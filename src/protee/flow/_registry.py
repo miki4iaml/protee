@@ -173,8 +173,9 @@ FLOW_RANGES = MethodInfo(
         "least and greatest flow of each arc, over the feasible or the optimal flows"
     ),
     complexity=(
-        "2m solves of the minimum cost flow method (2m + 1 at the optimum), "
-        "with a warm start for the network simplex"
+        "Theta(m) solves: 2m of the minimum cost flow method (2m + 1 at the "
+        "optimum), each at least linear in n + m, with a warm start for the network "
+        "simplex; aimed at small and medium problems"
     ),
     reference=f"{_AMO}, ch. 9 (optimality conditions)",
     options=("method", "at_optimum"),
@@ -189,8 +190,8 @@ UNATTAINABLE_BOUNDS = MethodInfo(
     ),
     guarantee=_exact("every lower or upper bound that no feasible flow reaches"),
     complexity=(
-        "that of flow_ranges over the feasible flows: 2m solves of the "
-        "minimum cost flow method"
+        "that of flow_ranges over the feasible flows: Theta(m) solves, 2m of "
+        "the minimum cost flow method; aimed at small and medium problems"
     ),
     reference=f"{_AMO}, ch. 9 (optimality conditions)",
     options=("method",),

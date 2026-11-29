@@ -32,6 +32,7 @@ from protee.constraints._model import (
 )
 from protee.constraints._patterns import PATTERNS, EffectKind
 from protee.flow import FlowProblem, FlowResult
+from protee.flow._normal import check_float_costs
 from protee.graph import Digraph
 from protee.paths import _bellman_ford
 from protee.results import NegativeCycle, ResultCore
@@ -597,8 +598,13 @@ def verify_flow(
     Raises
     ------
     ValueError
-        If the result has no flow, the flow has another size, or a
-        requirement does not fit the data (see :func:`evaluate`).
+        If the result has no flow, the flow has another size, a
+        requirement does not fit the data (see :func:`evaluate`), or, to
+        check the objective, the costs hold a float and
+        ``16 (n + 1) (m + n)`` times the largest absolute cost is beyond
+        the float range, where a float sum of Bellman-Ford could overflow
+        and hide an improving cycle (the rule of
+        :func:`protee.flow.prepare`; int costs are exact).
     TypeError
         If a value does not fit its pattern (see :func:`evaluate`).
     """
@@ -690,7 +696,10 @@ def _shown(x: float) -> str:
 def _improving_cycle(problem: FlowProblem, x: Sequence[int]) -> NegativeCycle | None:
     """A cycle of the residual network whose cost improves the flow, in the
     minimization form of the problem; exact for int costs, whatever their
-    size."""
+    size. Float costs too large for the float sums of Bellman-Ford are
+    refused, as the flow methods refuse them: a distance at ``-inf``
+    improves no more, and would hide the cycle."""
+    check_float_costs(problem)
     g = problem.graph
     sign = 1 if problem.sense == "min" else -1
     arcs: list[tuple[int, int]] = []

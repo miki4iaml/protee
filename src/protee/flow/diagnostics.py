@@ -25,7 +25,7 @@ Provisional API (until version 1.0).
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from protee.flow._feasibility import _feasible_flow
@@ -151,7 +151,13 @@ def flow_ranges(problem: FlowProblem, *, method: str, at_optimum: bool) -> FlowR
     Raises
     ------
     ValueError
-        If the method is unknown.
+        If the method is unknown; at the optimum, as
+        :func:`~protee.flow.solve` (float costs too large).
+
+    Notes
+    -----
+    :math:`\\Theta(m)` solves, each at least linear in the size of the
+    problem: the method is aimed at small and medium problems.
     """
     min_cost_flow_method(method)
     counters: dict[str, int] = {
@@ -161,9 +167,9 @@ def flow_ranges(problem: FlowProblem, *, method: str, at_optimum: bool) -> FlowR
         "feasibility_phases": 0,
     }
 
-    def add(result: FlowResult) -> None:
+    def add(work: Mapping[str, int]) -> None:
         counters["solves"] += 1
-        for k, v in result.counters.items():
+        for k, v in work.items():
             counters[k] = counters.get(k, 0) + v
 
     def ranges(
@@ -187,7 +193,7 @@ def flow_ranges(problem: FlowProblem, *, method: str, at_optimum: bool) -> FlowR
     base = problem
     if at_optimum:
         optimum = solve(problem, method=method)
-        add(optimum)
+        add(optimum.counters)
         if not optimum.optimal:
             return ranges(optimum.status, optimum.certificate)
         base = _optimal_face(problem, optimum)
@@ -200,15 +206,17 @@ def flow_ranges(problem: FlowProblem, *, method: str, at_optimum: bool) -> FlowR
     prepared = prepare(base.with_cost((0,) * m, "min"), method=method)
     low: list[int] = []
     high: list[int | None] = []
+    # The kernel of Prepared.solve: the same flows and counters, without
+    # building the objective and a result for each of the 2m solves.
     for a in range(m):
         unit = [0] * m
         unit[a] = 1
-        least = prepared.solve(unit, "min")
-        add(least)
+        least = prepared._solve(unit, "min")
+        add(least.counters)
         assert least.flow is not None  # the lower bound limits the minimum
         low.append(least.flow[a])
-        most = prepared.solve(unit, "max")
-        add(most)
+        most = prepared._solve(unit, "max")
+        add(most.counters)
         high.append(None if most.flow is None else most.flow[a])
     return ranges(Status.OPTIMAL, None, tuple(low), tuple(high))
 

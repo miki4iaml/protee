@@ -19,6 +19,7 @@ from protee.flow import (
     Status,
     disjoint_paths,
     methods,
+    prepare,
     solve,
 )
 from protee.flow.diagnostics import flow_ranges, optimum_uniqueness, unattainable_bounds
@@ -174,6 +175,41 @@ def test_uniqueness_matches_enumeration(problem: FlowProblem) -> None:
             moved[a] += sign
         assert not problem.violations(moved)
         assert problem.objective(moved) == best
+
+
+@pytest.mark.parametrize("method", METHODS)
+@given(problem=problems(max_nodes=4, max_arcs=5, span=2))
+@settings(max_examples=30)
+def test_flow_ranges_add_up_the_solves_of_a_prepared_problem(
+    method: str, problem: FlowProblem
+) -> None:
+    # DE14: the ranges run the kernel of Prepared.solve, which builds no
+    # result; ranges and counters are those of the public solves.
+    ranges = flow_ranges(problem, method=method, at_optimum=False)
+    if ranges.status is not Status.OPTIMAL:
+        return
+    m = problem.graph.m
+    prepared = prepare(problem.with_cost((0,) * m, "min"), method=method)
+    low, high = [], []
+    work: dict[str, int] = {}
+    for a in range(m):
+        unit = [0] * m
+        unit[a] = 1
+        least, most = prepared.solve(unit, "min"), prepared.solve(unit, "max")
+        assert least.flow is not None
+        low.append(least.flow[a])
+        high.append(None if most.flow is None else most.flow[a])
+        for k, v in (*least.counters.items(), *most.counters.items()):
+            work[k] = work.get(k, 0) + v
+    assert (ranges.minimum, ranges.maximum) == (tuple(low), tuple(high))
+    assert ranges.counters["solves"] == 2 * m
+    assert {k: ranges.counters[k] for k in work} == work
+
+
+def test_flow_ranges_state_their_number_of_solves() -> None:
+    (info,) = methods("flow_ranges")
+    assert info.complexity.startswith("Theta(m) solves")
+    assert "small and medium problems" in info.complexity
 
 
 def test_unattainable_bounds() -> None:

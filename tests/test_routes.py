@@ -8,6 +8,7 @@ import itertools
 import math
 import sys
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -477,3 +478,30 @@ def test_k_shortest_path_costs_never_decrease(cents: list[int], k: int) -> None:
         assert route.cost == total
     costs = [route.cost for route in found]
     assert costs == sorted(costs)
+
+
+def test_route_numpy_weights_sum_like_python_numbers() -> None:
+    # NumPy integers beyond 2**63 wrapped around (2**62 + 2**62 gave
+    # -2**63): every route function reads them as Python ints, and the
+    # fingerprint is that of the same ints.
+    line = Digraph.from_arcs(3, [(0, 1), (1, 2)])
+    big = np.array([2**62, 2**62], dtype=np.int64)
+    ints = [2**62, 2**62]
+    paths = k_shortest_paths(line, big, 0, 2, 1)  # type: ignore[arg-type]
+    assert paths[0] == Route((0, 1), 2**63)
+    assert type(paths[0].cost) is int
+    assert paths.inputs == k_shortest_paths(line, ints, 0, 2, 1).inputs
+    through = waypoint_route(line, big, 0, 2, [1], order="fixed")  # type: ignore[arg-type]
+    assert through.cost == 2**63
+    triangle = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
+    weights = np.array([2**62, 2**62, 1], dtype=np.int64)
+    (instead,) = replacement_paths(triangle, weights, 0, 2, (2,))  # type: ignore[arg-type]
+    assert instead.route == Route((0, 1), 2**63)
+    assert overlap(big, (0, 1), (1,)) == 0.5  # type: ignore[arg-type]
+    # A float32 reliability counts as the Python float of the same value.
+    odds = np.array([0.5, 0.5, 0.2], dtype=np.float32)
+    best = most_reliable_path(triangle, odds, 0, 2)  # type: ignore[arg-type]
+    assert (best.arcs, best.probability) == ((0, 1), 0.25)
+    assert type(best.probability) is float
+    same = most_reliable_path(triangle, odds.tolist(), 0, 2)
+    assert best.inputs == same.inputs

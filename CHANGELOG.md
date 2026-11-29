@@ -8,6 +8,40 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- Fingerprints: a NumPy array of one dimension counts as the list of its values, whatever
+  its dtype or byte order, and is hashed from its bytes; an array of more dimensions counts
+  by its shape and its values. The fingerprint of an array changes (it included the dtype:
+  an `int8` and an `int64` array of the same values now share it); an array of complex
+  numbers, `longdouble`, bytes or structured values raises a `TypeError`, as its items do.
+- `FlowProblem`: a sequence given must have one value per arc (per node for the supplies);
+  an empty sequence, which meant the default, is refused unless the graph has no arc. An
+  omitted argument, or `None`, keeps its default.
+- `FlowProblem.with_cost` checks the new costs and the sense only, not the bounds and the
+  supplies again: each new cost vector of a prepared problem takes time linear in the
+  number of arcs. `flow_ranges` and `unattainable_bounds` build no result for each of their
+  solves, and the registry states that `flow_ranges` makes Θ(m) solves, for small and
+  medium problems.
+
+### Fixed
+
+- The shortest path and route functions added NumPy integer weights as NumPy integers,
+  which wrap around beyond 2**63. NumPy weights and reliabilities, and the bounds, costs,
+  supplies and flows of `FlowProblem`, are now read as the Python numbers of the same
+  values (`FlowProblem` refused NumPy arrays, "truth value ambiguous"). A NumPy integer
+  given as `source` is one node, not a collection of nodes.
+- `FlowProblem.with_cost(())` gave zero costs; it is refused.
+- With float costs near the float maximum, an unbounded minimum cost flow problem could
+  come out optimal (Bellman-Ford's distances overflowed to `-inf` and hid the improving
+  cycle), and the network simplex could return a wrong flow (its big-M overflowed). The
+  minimum cost flow methods now refuse, with a `ValueError`, float costs for which
+  16 (n + 1)(m + n) times the largest absolute cost is beyond the float range; int costs
+  stay exact and unchecked. `verify_flow` could likewise miss the improving cycle of a
+  flow and declare its objective applied; it refuses such costs by the same rule.
+  `FlowProblem.objective` raises a `ValueError` instead of returning `inf` when float costs
+  times the flow overflow.
+
 ## [0.4.0] - 2026-11-28
 
 From the description of a subject to the values of the requirements. The requirement
