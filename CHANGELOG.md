@@ -69,6 +69,22 @@ and this project adheres to
   beyond its domain; `dinic` for the methods in pure Python, as before. The results of such
   a method, of `disjoint_paths` and of the diagnostics that run it record SciPy as their
   `engine`.
+- `"highs"`, a minimum cost flow method (`solve`, `prepare`, `disjoint_paths`, and the
+  diagnostics that take a flow method): the linear program on the node-arc incidence
+  matrix, solved by the dual simplex of HiGHS through `scipy.optimize.linprog`, a reference
+  linear program beside the network methods, slow on large networks. protee rounds the
+  basic flow and checks every bound and conservation constraint exactly; the potentials are
+  the duals of the conservation constraints, rounded and checked exactly by complementary
+  slackness for int costs, within the tolerance of the float methods for float costs (which
+  HiGHS reads divided by a power of two, with a tighter dual tolerance than its default). An
+  answer that fails a check raises a `RuntimeError`, never a wrong result. Improving cycles
+  and violated cuts keep their certificates, found by protee (the cut and the count of
+  disjoint paths by `dinic_csgraph`, or `dinic` beyond its domain). Its domain, stated in
+  the registry: absolute bounds and supplies summing below 2**53, and so int costs; larger
+  ones are refused with a `ValueError` that points to `network_simplex`. With several
+  optima, the flow and the potentials may change with the version of SciPy or the
+  platform, recorded in `engine`. Counters `lp_solves`, `lp_rows`, `lp_columns`,
+  `lp_nonzeros`.
 - `ResultCore.engine`: the external engine of a method backed by one, with its version
   (`"scipy 1.18.1"`); `None` for the methods in pure Python. Such a method is deterministic
   for a given version of its engine; the engine is part of the result, not of the

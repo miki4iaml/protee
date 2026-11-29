@@ -47,6 +47,16 @@ _SSP_CSGRAPH_DOMAIN = (
     "floats; capacities and absolute supplies of the standard form summing "
     "below 2**62; larger ones refused"
 )
+_HIGHS = (
+    "Huangfu, Hall, Parallelizing the dual revised simplex method, Mathematical "
+    "Programming Computation 10(1) (2018); HiGHS (highs.dev); SciPy, "
+    f"scipy.optimize.linprog {_SCIPY}"
+)
+#: The domain of highs, which computes in floats.
+_HIGHS_DOMAIN = (
+    "exact when the absolute bounds and supplies sum below 2**53, and so do "
+    "the absolute int costs (or the costs are floats); larger ones refused"
+)
 
 MIN_COST_FLOW: Mapping[str, MethodInfo] = _by_name(
     MethodInfo(
@@ -96,6 +106,25 @@ MIN_COST_FLOW: Mapping[str, MethodInfo] = _by_name(
             "operations around it"
         ),
         reference=f"{_SSP}; SciPy, scipy.sparse.csgraph.dijkstra {_SCIPY}",
+    ),
+    MethodInfo(
+        name="highs",
+        problem="min_cost_flow",
+        summary=(
+            "Linear program on the node-arc incidence matrix, solved by the dual "
+            "simplex of HiGHS (scipy.optimize.linprog, highs-ds, compiled); protee "
+            "rounds the basic flow and checks it exactly, and takes the potentials "
+            "from the duals of the conservation constraints, rounded and checked "
+            "exactly for int costs; float costs are divided by a power of two "
+            "(exactly) and read with a dual tolerance of 1e-10. Infeasibility cut "
+            "by dinic_csgraph, or dinic beyond its domain. A reference linear "
+            "program, beside the network methods."
+        ),
+        guarantee=_exact(f"optimal flow and optimal potentials: {_HIGHS_DOMAIN}"),
+        complexity=(
+            "finite (dual simplex); no polynomial bound; slow on large networks"
+        ),
+        reference=_HIGHS,
     ),
 )
 
@@ -254,6 +283,25 @@ DISJOINT_PATHS: Mapping[str, MethodInfo] = _by_name(
             "run by SciPy, plus O(n^2 m) for the count by SciPy's Dinic"
         ),
         reference=f"{_SUURBALLE}; {_SSP}; SciPy, scipy.sparse.csgraph {_SCIPY}",
+        options=("disjoint",),
+    ),
+    MethodInfo(
+        name="highs",
+        problem="disjoint_paths",
+        summary=_disjoint_summary(
+            "the dual simplex of HiGHS (the linear program of highs)",
+            "SciPy's Dinic (dinic_csgraph)",
+        ),
+        guarantee=_exact(
+            "k disjoint paths of minimum total cost, or a cut of capacity below k "
+            "(Menger): exact when the absolute int costs sum below 2**53 (or the "
+            "costs are floats); larger ones refused"
+        ),
+        complexity=(
+            "that of highs on n nodes and m arcs (2n and m + n for node-disjoint "
+            "paths), plus O(n^2 m) for the count by SciPy's Dinic"
+        ),
+        reference=f"{_SUURBALLE}; {_HIGHS}; SciPy, scipy.sparse.csgraph.maximum_flow",
         options=("disjoint",),
     ),
 )

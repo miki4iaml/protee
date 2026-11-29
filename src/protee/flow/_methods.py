@@ -45,6 +45,7 @@ _COUNTERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "cycle_canceling": ("cycles_canceled", "bellman_ford_runs"),
         "successive_shortest_paths": ("augmentations", "dijkstra_runs"),
         "successive_shortest_paths_csgraph": ("augmentations", "csgraph_calls"),
+        "highs": ("lp_solves", "lp_rows", "lp_columns", "lp_nonzeros"),
     }
 )
 
@@ -62,6 +63,7 @@ SUPPORT: Mapping[str, MaxFlowMethod] = MappingProxyType(
         "cycle_canceling": "dinic",
         "successive_shortest_paths": "dinic",
         "successive_shortest_paths_csgraph": "dinic_csgraph",
+        "highs": "dinic_csgraph",
     }
 )
 
@@ -140,7 +142,7 @@ class Prepared(ABC):
         method: MethodInfo,
         parameters: Mapping[str, object] | None = None,
     ) -> None:
-        check_float_costs(problem)
+        self._admit(problem)
         self.problem = problem
         self.method = method
         self.parameters: Mapping[str, object] = MappingProxyType(dict(parameters or {}))
@@ -215,7 +217,7 @@ class Prepared(ABC):
         problem = self.problem
         if cost is not None or sense is not None:
             problem = problem.with_cost(problem.cost if cost is None else cost, sense)
-            check_float_costs(problem)
+            self._admit(problem)
         counters = _zero_counters(self.method.name)
         cycle = self._unbounded.cycle(signed_costs(problem))
         if cycle is not None:
@@ -231,6 +233,14 @@ class Prepared(ABC):
         y, potentials = found
         flow = self._normal.flow(y)
         return _Outcome(problem, Status.OPTIMAL, flow, potentials, None, counters)
+
+    def _admit(self, problem: FlowProblem) -> None:
+        """Refuse the costs of ``problem`` that the method cannot solve
+        for, before any work: at :func:`prepare`, and for each new cost
+        vector. Floats whose sums could overflow
+        (:func:`~protee.flow._normal.check_float_costs`); a method that
+        computes in floats may refuse more."""
+        check_float_costs(problem)
 
     @abstractmethod
     def _run(
@@ -347,11 +357,19 @@ class _PreparedSuccessiveShortestPathsCsgraph(Prepared):
         )
 
 
+def _highs(problem: FlowProblem, method: MethodInfo) -> Prepared:
+    """A problem prepared for ``highs``; NumPy and SciPy imported here."""
+    from protee.flow._highs import PreparedHighs
+
+    return PreparedHighs(problem, method)
+
+
 _FACTORIES: dict[str, Callable[..., Prepared]] = {
     "network_simplex": _PreparedSimplex,
     "cycle_canceling": _PreparedCycleCanceling,
     "successive_shortest_paths": _PreparedSuccessiveShortestPaths,
     "successive_shortest_paths_csgraph": _PreparedSuccessiveShortestPathsCsgraph,
+    "highs": _highs,
 }
 
 
@@ -380,7 +398,11 @@ def prepare(problem: FlowProblem, *, method: str, **options: object) -> Prepared
         the float range: a float sum of the method could overflow, and
         hide an improving cycle (int costs are exact, whatever their size).
         The domain of ``successive_shortest_paths_csgraph`` is checked at
-        its first solve (see :func:`solve`).
+        its first solve (see :func:`solve`). For ``highs``, numbers outside
+        its domain (see :func:`solve`), which ``network_simplex`` computes
+        exactly, raise a subclass of ``ValueError``
+        (``CsgraphDomainError``), at :func:`prepare` for the bounds and the
+        supplies, at each solve for the costs.
     TypeError
         If an option does not belong to the method.
     """
@@ -403,8 +425,8 @@ def solve(problem: FlowProblem, *, method: str, **options: object) -> FlowResult
     problem : FlowProblem
     method : str
         ``"network_simplex"``, ``"cycle_canceling"``,
-        ``"successive_shortest_paths"`` or
-        ``"successive_shortest_paths_csgraph"`` (see
+        ``"successive_shortest_paths"``,
+        ``"successive_shortest_paths_csgraph"`` or ``"highs"`` (see
         ``methods("min_cost_flow")``, and Notes).
     **options
         Options of the method (see :func:`prepare`).
@@ -424,7 +446,12 @@ def solve(problem: FlowProblem, *, method: str, **options: object) -> FlowResult
         ``successive_shortest_paths_csgraph``, numbers outside its domain,
         which ``successive_shortest_paths`` computes exactly, raise a
         subclass of ``ValueError`` (``CsgraphDomainError``) whose message
-        names the sum beyond it.
+        names the sum beyond it; likewise for ``highs``, pointing to
+        ``network_simplex``.
+    RuntimeError
+        For ``highs``, if the answer of HiGHS fails protee's checks, or if
+        HiGHS reports unbounded a problem with float costs where no cycle
+        improves beyond the tolerance (see Notes): never a wrong result.
 
     Notes
     -----
@@ -460,6 +487,35 @@ def solve(problem: FlowProblem, *, method: str, **options: object) -> FlowResult
     differ from that of ``successive_shortest_paths`` when several optima
     exist (the two break ties between targets and paths differently), never
     the optimal value.
+
+    **highs.** The linear program on the node-arc incidence matrix,
+    solved by the dual simplex of HiGHS (``scipy.optimize.linprog``,
+    ``method="highs-ds"``). Its basic flow is integral (the matrix is
+    totally unimodular, bounds and supplies are ints); protee rounds it
+    and checks every bound and every conservation constraint exactly. The
+    potentials are the duals of the conservation constraints, in the
+    convention of :class:`FlowResult`: rounded to ints for int costs and
+    checked exactly by complementary slackness, checked with the tolerance
+    of the diagnostics for float costs. The improving cycle is sought
+    before HiGHS runs; the cut of an infeasible problem is that of
+    ``dinic_csgraph``, or of ``dinic`` beyond its domain
+    (:meth:`Prepared.feasibility`).
+
+    *Domain.* HiGHS computes in floats: the absolute values of the bounds
+    and the supplies must sum below ``2**53``, and so must those of int
+    costs, so that every flow, potential and reduced cost of a basis is an
+    int that a float holds. Float costs are divided by a power of two
+    (exactly) to stay below 1, and HiGHS's dual tolerance is set below
+    that of protee's float methods. A cycle of arcs without upper bound
+    whose float cost is negative, but within that tolerance, is not
+    improving for protee: HiGHS may still report the problem unbounded,
+    and a ``RuntimeError`` then says so.
+
+    *Determinism.* The status, the optimal value and the certificates
+    depend on the inputs only. When several optima exist, the flow and the
+    potentials are those of the basis where HiGHS stops: deterministic for
+    a given version of SciPy, recorded in ``engine`` (outside ``inputs``),
+    they may change with that version or with the platform.
 
     Examples
     --------
