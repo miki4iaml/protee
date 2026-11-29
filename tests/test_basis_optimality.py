@@ -59,6 +59,42 @@ def check_proof(
             assert rc <= tol, (a, rc)
 
 
+def breaking_arcs(
+    prepared: object, problem: FlowProblem, flow: Sequence[int], cost: Sequence[Number]
+) -> tuple[int, ...]:
+    """The real arcs out of the tree of the basis of ``prepared`` that break
+    it for ``cost`` (minimization form), recomputed one by one in pure
+    Python: the potentials give every arc of the tree a zero reduced cost,
+    the root at 0, an artificial arc at the big-M cost ``(C + 1) (n + 1)``
+    of the vector; an arc out of the tree breaks the basis when its reduced
+    cost is negative while its flow is below its upper bound, or positive
+    while it is above its lower bound (beyond the tolerance)."""
+    basis = prepared._simplex.basis()  # type: ignore[attr-defined]
+    g = problem.graph
+    n, m = g.n, g.m
+    if any(isinstance(c, float) for c in cost):
+        cost = [float(c) for c in cost]
+    big = (max(map(abs, cost), default=0) + 1) * (n + 1)
+    pi: dict[int, Number] = {n: 0}
+    for v in sorted(range(n), key=lambda v: basis.depth[v]):
+        a, parent = basis.pred[v], basis.parent[v]
+        c = cost[a] if a < m else big
+        # Zero reduced cost: c - pi[tail] + pi[head] == 0 on the arc.
+        pi[v] = pi[parent] + c if basis.up[v] else pi[parent] - c
+    tol = tolerance_for(cost)
+    found = []
+    for a in range(m):
+        if basis.state[a] == TREE:
+            continue
+        reduced = cost[a] - pi[g.tails[a]] + pi[g.heads[a]]
+        hi = problem.upper[a]
+        below = hi is None or flow[a] < hi
+        above = flow[a] > problem.lower[a]
+        if (below and reduced < -tol) or (above and reduced > tol):
+            found.append(a)
+    return tuple(found)
+
+
 def non_degenerate(problem: FlowProblem, flow: Sequence[int], prepared: object) -> bool:
     """The root has one child, so that no cycle of a pivot crosses an
     artificial arc, and every real arc of the tree is strictly between its
@@ -151,6 +187,8 @@ def test_a_kept_basis_agrees_with_solving_each_vector(
         assert found.objective[0] == base.objective
     for k, cost in enumerate(vectors):
         vector = problem.with_cost(cost, effective)
+        signed = cost if effective == "min" else [-c for c in cost]
+        assert found.breaking[k] == breaking_arcs(prepared, problem, found.flow, signed)
         cold = solve(vector, method="network_simplex")
         oracle = networkx_oracle(vector)
         if found.optimal[k]:
@@ -208,6 +246,8 @@ def test_float_costs_agree_with_highs(
     vectors = data.draw(cost_vectors(problem.graph.m, floats=True))
     found = basis_optimality(prepared, vectors)
     for k, cost in enumerate(vectors):
+        signed = cost if problem.sense == "min" else [-c for c in cost]
+        assert found.breaking[k] == breaking_arcs(prepared, problem, found.flow, signed)
         if not found.optimal[k]:
             continue
         vector = problem.with_cost(cost)
@@ -238,6 +278,20 @@ def test_documented_example() -> None:
     assert solve(PROFILE.with_cost(NIGHT), method="network_simplex").objective == 7
     # The night basis, now the last solve, keeps the night weighting.
     assert basis_optimality(prepared, [NIGHT]).optimal == (True,)
+
+
+def test_several_arcs_break_the_basis_in_increasing_order() -> None:
+    # On the reference basis of the profile, the tree holds arcs 1, 3 and
+    # 5; the potentials of this vector are 0, 2, 7 and 8 up to a constant,
+    # and the reduced costs of the arcs out of it 5, 3, -10 and -7 (arcs 0,
+    # 2, 4 and 6), all four below their upper bound: arcs 4 and 6 break it.
+    prepared = prepare(PROFILE, method="network_simplex")
+    prepared.solve()
+    vector = (3, -5, 2, 1, -5, 2, 1)
+    found = basis_optimality(prepared, [DAY, NIGHT, vector])
+    assert found.breaking == ((), (6,), (4, 6))
+    assert found.optimal == (True, False, False)
+    assert breaking_arcs(prepared, PROFILE, found.flow, vector) == (4, 6)
 
 
 def life_cycle_profile(seed: int, n: int = 30, m: int = 80) -> FlowProblem:

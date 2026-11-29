@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from protee._numbers import python_numbers
 from protee.flow._problem import _is_int
 from protee.flow._registry import MAX_FLOW
 from protee.graph import Digraph
@@ -156,8 +157,8 @@ def run(net: Residual, s: int, t: int, method: str) -> tuple[int, dict[str, int]
 
 
 def engine(method: str) -> str | None:
-    """The external engine of the maximum flow ``method`` and its version;
-    ``None`` for a method in pure Python."""
+    """The external engine of the maximum flow ``method``, its version and
+    the platform; ``None`` for a method in pure Python."""
     if method != "dinic_csgraph":
         return None
     from protee._csgraph import ENGINE
@@ -218,7 +219,8 @@ class MaxFlowResult(ResultCore):
     SciPy: ordered pairs of distinct nodes joined by an arc) and
     ``reached_nodes`` (the nodes of ``source_side``). ``inputs`` covers
     the graph, the capacities, the source and the target; ``engine``
-    (SciPy and its version, for ``dinic_csgraph``) is outside it.
+    (SciPy, its version and the platform, for ``dinic_csgraph``) is
+    outside it.
     """
 
     value: int
@@ -252,7 +254,9 @@ def _max_flow(
     method: str,
 ) -> tuple[int, tuple[int, ...], frozenset[int], dict[str, int]]:
     """Value, flow, source side of a minimum cut and counters: the kernel of
-    :func:`max_flow`, for the callers of the package."""
+    :func:`max_flow`, for the callers of the package. NumPy capacities are
+    read as the Python numbers of the same values."""
+    capacity = python_numbers(capacity)
     if len(capacity) != graph.m:
         raise ValueError(f"expected {graph.m} capacities, got {len(capacity)}")
     if source == target or not (0 <= source < graph.n and 0 <= target < graph.n):
@@ -297,7 +301,9 @@ def max_flow(
     ----------
     graph : Digraph
     capacity : sequence of int or None
-        Non-negative integer capacities; ``None`` means unbounded.
+        Non-negative integer capacities; ``None`` means unbounded. A NumPy
+        array, or NumPy integers in a sequence, are read as the Python ints
+        of the same values.
     source, target : int
         Distinct nodes.
     method : {"dinic", "dinic_csgraph", "edmonds_karp"}
@@ -315,10 +321,9 @@ def max_flow(
     ValueError
         If the method is unknown, a capacity is negative, the nodes are not
         distinct, or a path of unbounded arcs joins the source to the
-        target. For ``dinic_csgraph``, capacities outside its domain, which
-        ``dinic`` computes exactly, raise a subclass of ``ValueError``
-        (``CsgraphDomainError``) whose message names the first pair of
-        nodes beyond it, its sum, and points to ``dinic``.
+        target. For ``dinic_csgraph``, capacities outside its domain (see
+        Notes), which ``dinic`` computes exactly: the message names the
+        first pair of nodes beyond it, its sum, and points to ``dinic``.
 
     Notes
     -----
@@ -342,12 +347,13 @@ def max_flow(
 
     *Determinism.* ``value`` and ``source_side`` depend on the inputs
     only; ``flow`` on SciPy's choice of a maximum flow among several,
-    deterministic for a given version of SciPy, recorded in ``engine``,
-    outside ``inputs``.
+    deterministic for a given engine (SciPy, its version and the platform),
+    recorded in ``engine``, outside ``inputs``.
 
     The array view of the graph is built at the first call, and kept in
     the graph for the next ones.
     """
+    capacity = python_numbers(capacity)
     value, flow, side, counters = _max_flow(graph, capacity, source, target, method)
     return MaxFlowResult(
         status=Status.OPTIMAL,

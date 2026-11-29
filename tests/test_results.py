@@ -130,8 +130,8 @@ def test_a_result_is_a_value() -> None:
 
 
 def test_the_engine_is_part_of_the_value_not_of_the_inputs() -> None:
-    # DE18: a method backed by an external engine is deterministic for a
-    # given version of it; the result records that version, which the
+    # A method backed by an external engine is deterministic for a given
+    # engine; the result records it, version and platform, which the
     # fingerprint of the inputs leaves out.
     g = Digraph.from_arcs(2, [(0, 1)])
     pure = ResultCore(
@@ -141,20 +141,20 @@ def test_the_engine_is_part_of_the_value_not_of_the_inputs() -> None:
         status=Status.OPTIMAL,
         method="m",
         guarantee=EXACT,
-        engine="scipy 1.18.1",
+        engine="scipy 1.18.1 (win-amd64)",
         _sources=(g, (1.0,)),
     )
     assert pure.engine is None
-    assert backed.engine == "scipy 1.18.1"
+    assert backed.engine == "scipy 1.18.1 (win-amd64)"
     assert backed != pure
     assert backed.inputs == pure.inputs
     for again in (pickle.loads(pickle.dumps(backed)), copy.deepcopy(backed)):
         assert again == backed
         assert hash(again) == hash(backed)
-        assert again.engine == "scipy 1.18.1"
-    assert dataclasses.replace(backed, engine="scipy 1.19.0") != backed
-    assert dataclasses.asdict(backed)["engine"] == "scipy 1.18.1"
-    assert "engine='scipy 1.18.1'" in repr(backed)
+        assert again.engine == "scipy 1.18.1 (win-amd64)"
+    assert dataclasses.replace(backed, engine="scipy 1.18.1 (linux-x86_64)") != backed
+    assert dataclasses.asdict(backed)["engine"] == "scipy 1.18.1 (win-amd64)"
+    assert "engine='scipy 1.18.1 (win-amd64)'" in repr(backed)
 
 
 def test_frozen_map() -> None:
@@ -450,8 +450,9 @@ def test_inputs_without_canonical_form_name_their_type() -> None:
 def test_one_dimensional_arrays_fingerprint_like_the_list_of_their_values(
     values: np.ndarray,
 ) -> None:
-    # DE13: the fingerprint depends on the values, not on the container,
-    # its dtype or its byte order; NumPy's numbers count as Python's.
+    # An array counts by its values: the fingerprint depends on them, not
+    # on the container, its dtype or its byte order; NumPy's numbers count
+    # as Python's.
     fp = _fingerprint.fingerprint
     assert fp(values) == fp(list(values)) == fp(tuple(values))
     if values.dtype.kind in "biufU":

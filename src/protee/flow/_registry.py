@@ -44,7 +44,8 @@ _SSP = (
 )
 _SSP_CSGRAPH_DOMAIN = (
     "exact on int costs whose absolute sum, times 3, is below 2**53, or on "
-    "floats; capacities and absolute supplies of the standard form summing "
+    "costs that hold a float, read as floats, every int among them at most "
+    "2**53; capacities and absolute supplies of the standard form summing "
     "below 2**62; larger ones refused"
 )
 _HIGHS = (
@@ -55,7 +56,8 @@ _HIGHS = (
 #: The domain of highs, which computes in floats.
 _HIGHS_DOMAIN = (
     "exact when the absolute bounds and supplies sum below 2**53, and so do "
-    "the absolute int costs (or the costs are floats); larger ones refused"
+    "the absolute int costs (or the costs hold a float, read as floats, every "
+    "int among them at most 2**53); larger ones refused"
 )
 
 MIN_COST_FLOW: Mapping[str, MethodInfo] = _by_name(
@@ -276,7 +278,8 @@ DISJOINT_PATHS: Mapping[str, MethodInfo] = _by_name(
         guarantee=_exact(
             "k disjoint paths of minimum total cost, or a cut of capacity below "
             "k (Menger): exact on int costs whose sum, times 3, is below 2**53, "
-            "or on floats; larger ints refused"
+            "or on costs that hold a float, read as floats, every int among "
+            "them at most 2**53; larger ints refused"
         ),
         complexity=(
             "O(k (n + m) log n): k augmentations of one unit, each a Dijkstra "
@@ -295,7 +298,8 @@ DISJOINT_PATHS: Mapping[str, MethodInfo] = _by_name(
         guarantee=_exact(
             "k disjoint paths of minimum total cost, or a cut of capacity below k "
             "(Menger): exact when the absolute int costs sum below 2**53 (or the "
-            "costs are floats); larger ones refused"
+            "costs hold a float, read as floats, every int among them at most "
+            "2**53); larger ones refused"
         ),
         complexity=(
             "that of highs on n nodes and m arcs (2n and m + n for node-disjoint "
@@ -318,10 +322,15 @@ ASSIGNMENT: Mapping[str, MethodInfo] = _by_name(
             "(scipy.optimize.linear_sum_assignment, compiled), each column "
             "repeated by its capacity; dual values recovered by protee from the "
             "residual network (Bellman-Ford by passes). Domain: int costs with "
-            "2 (r + c') max|c| below 2**53 (exact), or floats; larger ints "
-            "refused."
+            "2 (r + c') max|c| below 2**53 (exact), or floats, every int among "
+            "them at most 2**53; larger ints refused."
         ),
-        guarantee=_ASSIGNED,
+        guarantee=_exact(
+            "optimal assignment and dual values, or a Hall set: exact on int "
+            "costs with 2 (r + c') max|c| below 2**53, r rows and c' columns "
+            "after repetition, or on costs that hold a float, read as floats, "
+            "every int among them at most 2**53; larger ints refused"
+        ),
         complexity=(
             "O(r^2 c') for r rows and c' columns after repetition (c' at most "
             "c r), plus O(p r c) for the dual values, p <= r + c + 2 passes; "

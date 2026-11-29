@@ -110,8 +110,9 @@ def test_uniqueness_on_an_interior_optimum() -> None:
 
 
 def test_numpy_inputs_are_read_as_python_numbers() -> None:
-    # DE15: arrays, and NumPy numbers in a sequence, are read as the
-    # Python numbers of the same values; the problem keeps tuples of them.
+    # NumPy inputs: arrays, and NumPy numbers in a sequence, are read as
+    # the Python numbers of the same values; the problem keeps tuples of
+    # them.
     g = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
     lists = FlowProblem(
         g, lower=[0, 1, 0], upper=[2, None, 4], cost=[1.0, 2.5, 3.0], supply=[3, 0, -3]
@@ -189,7 +190,8 @@ def test_with_cost_refuses_what_the_constructor_refuses(
 
 
 def test_with_cost_checks_only_the_costs(monkeypatch: pytest.MonkeyPatch) -> None:
-    # DE14: the bounds and the supplies are checked once, at construction.
+    # Each new cost vector is checked alone: the bounds and the supplies
+    # are checked once, at construction.
     p = FlowProblem(G, lower=(1, 0), upper=(3, None), cost=(1, 1), supply=(1, -1))
 
     def checked_again(*args: object) -> None:

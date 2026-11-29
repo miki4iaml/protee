@@ -9,10 +9,11 @@ check that turns an inconsistent answer of SciPy into an error."""
 from __future__ import annotations
 
 import re
+import sysconfig
 from collections import deque
 from collections.abc import Sequence
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import networkx as nx
 import numpy as np
@@ -33,6 +34,7 @@ from protee.flow import (
     max_flow,
     methods,
 )
+from protee.flow._maxflow import MaxFlowMethod
 from protee.graph import Digraph
 
 LIMIT = 2**31 - 1
@@ -240,7 +242,7 @@ def test_feasibility_against_dinic(problem: FlowProblem) -> None:
     zero = problem.with_cost((0,) * problem.graph.m, "min")
     assert (networkx_oracle(zero)[0] == "optimal") == found.feasible
     assert set(found.counters) == COUNTERS
-    assert found.engine == f"scipy {scipy.__version__}"
+    assert found.engine == f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
 
 
 # --- written cases ------------------------------------------------------------
@@ -257,7 +259,7 @@ def test_parallel_arcs_share_the_flow_by_increasing_index() -> None:
         "node_pairs": 2,
         "reached_nodes": 2,
     }
-    assert found.engine == f"scipy {scipy.__version__}"
+    assert found.engine == f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
     # In the other order, the first arc takes what it can.
     again = max_flow(g, [4, 3, 5, 9], 0, 2, method="dinic_csgraph")
     assert again.flow == (4, 1, 5, 0)
@@ -424,6 +426,40 @@ def test_the_methods_are_named_and_checked() -> None:
         max_flow(g, [], 0, 1, method="dinic_csgraph")
 
 
+@pytest.mark.parametrize("method", ["dinic", "dinic_csgraph", "edmonds_karp"])
+def test_numpy_capacities_are_read_as_python_ints(method: MaxFlowMethod) -> None:
+    g = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
+    expected = max_flow(g, [2, 2, 1], 0, 2, method=method)
+    for capacity in (
+        np.array([2, 2, 1]),
+        np.array([2, 2, 1], dtype=np.uint8),
+        [np.int64(2), 2, np.uint16(1)],
+        np.array([2, 2, 1], dtype=object),
+    ):
+        found = max_flow(g, capacity, 0, 2, method=method)  # type: ignore[arg-type]
+        assert found == expected
+        assert found.inputs == expected.inputs
+        assert all(type(x) is int for x in found.flow)
+    unbounded = max_flow(g, [np.int64(2), None, 1], 0, 2, method=method)  # type: ignore[list-item]
+    assert unbounded.value == 3
+    for wrong in (
+        [np.float64(2.0), 2, 1],
+        [np.bool_(True), 2, 1],
+        [np.int64(-1), 2, 1],
+    ):
+        with pytest.raises(
+            ValueError, match="capacity of arc 0 must be a non-negative"
+        ):
+            max_flow(g, wrong, 0, 2, method=method)  # type: ignore[arg-type]
+    # The feasibility check reads its problem, whose bounds and supplies a
+    # FlowProblem reads as Python ints.
+    upper, supply = np.array([2, 2, 1]), np.array([3, 0, -3])
+    p = FlowProblem(g, upper=upper, supply=supply)  # type: ignore[arg-type]
+    assert check_feasibility(p, method=method) == check_feasibility(
+        FlowProblem(g, upper=(2, 2, 1), supply=(3, 0, -3)), method=method
+    )
+
+
 def test_fingerprint_and_engine() -> None:
     g = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
     found = max_flow(g, [2, 2, 1], 0, 2, method="dinic_csgraph")
@@ -439,7 +475,11 @@ def test_fingerprint_and_engine() -> None:
     p = FlowProblem(g, upper=(2, 2, 1), supply=(3, 0, -3))
     assert check_feasibility(p, method="dinic").engine is None
     feasible = check_feasibility(p, method="dinic_csgraph")
-    assert feasible.engine == found.engine == f"scipy {scipy.__version__}"
+    assert (
+        feasible.engine
+        == found.engine
+        == f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
+    )
     assert feasible.inputs != check_feasibility(p, method="dinic").inputs
 
 
@@ -454,16 +494,29 @@ def test_the_network_holds_fewer_than_2_31_nodes() -> None:
 
 def test_beyond_the_domain_scipy_errs_and_the_check_reports_it() -> None:
     # Why the domain sums both directions: on ANTIPARALLEL, at the limit,
-    # SciPy's flow stops at the limit instead of twice it. The kernel
-    # called beyond its domain reports it, never a wrong result.
+    # SciPy's flow stops at the limit instead of twice it (scipy#26888).
+    # The kernel called beyond its domain reports it, never a wrong result;
+    # a SciPy without the overflow returns the right flow, which the check
+    # accepts. The refusal does not depend on SciPy.
     capacity: list[int | None] = [LIMIT] * 8
     assert max_flow(ANTIPARALLEL, capacity, 0, 3, method="dinic").value == 2 * LIMIT
     view_tails = np.array(ANTIPARALLEL.tails, dtype=np.int64)
     view_heads = np.array(ANTIPARALLEL.heads, dtype=np.int64)
     network = _csgraph.flow_network(6, view_tails, view_heads, capacity, 0, 3)
     assert _csgraph.max_flow_refusal(network) is not None
-    with pytest.raises(RuntimeError, match="SciPy's maximum flow is not consistent"):
-        _csgraph.max_flow_arrays(network)
+    outcome: _csgraph.MaxFlow | str
+    try:
+        outcome = _csgraph.max_flow_arrays(network)
+    except RuntimeError as error:
+        outcome = str(error)
+    if isinstance(outcome, str):
+        assert outcome.startswith("SciPy's maximum flow is not consistent")
+    else:
+        assert outcome.value == 2 * LIMIT
+        fixed = SimpleNamespace(
+            value=outcome.value, flow=outcome.flow, source_side=outcome.side
+        )
+        check_flow_and_cut(ANTIPARALLEL, capacity, 0, 3, cast(MaxFlowResult, fixed))
     # Half the limit on each arc is in the domain, and exact.
     half: list[int | None] = [LIMIT // 2] * 8
     found = max_flow(ANTIPARALLEL, half, 0, 3, method="dinic_csgraph")

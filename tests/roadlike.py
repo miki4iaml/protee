@@ -37,7 +37,7 @@ import numpy as np
 
 from protee.graph import Digraph
 
-#: The seed of the lot that introduced the generator.
+#: The seed of the reference graph and of the reduced one (docs/scale.md).
 SEED = 20261129
 
 

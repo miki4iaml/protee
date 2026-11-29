@@ -86,7 +86,8 @@ def test_registry_is_closed_and_ordered() -> None:
 
 
 def test_pattern_states_what_its_value_constrains() -> None:
-    # A10: the value of a threshold is the vehicle's, a zone is infrastructure.
+    # A pattern says what its value constrains: the value of a threshold is
+    # the vehicle's, a zone is infrastructure.
     # A capacity is the vehicle's too: the demand is the arc's.
     by_name = {p.name: p for p in patterns()}
     assert by_name["threshold_admissibility"].subject is Subject.VEHICLE
@@ -514,7 +515,8 @@ def test_requirement_binds_exactly_the_roles_of_its_pattern() -> None:
 
 
 def test_requirement_set_resolves_every_cited_identifier() -> None:
-    # A8: unique identifiers, every cited identifier exists.
+    # Identifiers are explicit, unique and resolved: every cited identifier
+    # exists.
     reqs = requirement_set()
     assert len(reqs) == 5
     assert reqs["ADM-MASS"] is MASS
@@ -534,8 +536,8 @@ def test_requirement_set_resolves_every_cited_identifier() -> None:
 
 
 def test_unknown_parameter_refused_and_unused_reported() -> None:
-    # A2: a value set naming an unknown parameter is refused; a value that
-    # no requirement reads is reported.
+    # A declared option exists and is read: a value set naming an unknown
+    # parameter is refused; a value that no requirement reads is reported.
     reqs = requirement_set()
     bad = ValueSet("reg-a", "2006", {"vehicle_speed": value(1, "km/h")})
     with pytest.raises(ValueError, match="unknown parameter 'vehicle_speed'"):
@@ -555,7 +557,8 @@ def test_unknown_parameter_refused_and_unused_reported() -> None:
 
 
 def test_alias_resolves_to_the_canonical_name() -> None:
-    # A10: regulation A calls the mass "total_mass".
+    # A parameter has a canonical name, and aliases by rulebook: regulation
+    # A calls the mass "total_mass".
     r = resolve_values([values(mass=40.0)], requirement_set())
     assert r.values["vehicle_mass"].value == 40.0
     assert r.get("total_mass") is None
@@ -584,8 +587,9 @@ def test_unit_must_be_the_parameters_and_given_once() -> None:
 
 
 def test_declared_precedence_settles_a_disagreement() -> None:
-    # A5: two rulebooks disagree; the declared precedence decides, and both
-    # values stay in the provenance.
+    # Values come from value sets tied to their rulebook: two rulebooks
+    # disagree; the declared precedence decides, and both values stay in the
+    # provenance.
     reqs = requirement_set()
     doctrine = ValueSet(
         "doc-b",

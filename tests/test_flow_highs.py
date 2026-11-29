@@ -12,6 +12,8 @@ it as well (``tests/test_conformity_flow.py``,
 
 from __future__ import annotations
 
+import re
+import sysconfig
 from collections.abc import Callable
 from typing import Any
 
@@ -37,7 +39,7 @@ from protee.flow import _highs as highs_module
 from protee.flow.diagnostics import flow_ranges, unattainable_bounds
 from protee.graph import Digraph
 
-ENGINE = f"scipy {scipy.__version__}"
+ENGINE = f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
 TRIANGLE = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
 EXAMPLE = FlowProblem(TRIANGLE, upper=(2, 2, 1), cost=(1, 1, 3), supply=(3, 0, -3))
 ZERO = {"lp_solves": 0, "lp_rows": 0, "lp_columns": 0, "lp_nonzeros": 0}
@@ -169,6 +171,25 @@ def test_int_costs_are_exact_below_2_53_and_refused_from_it() -> None:
     assert solve(ring, method="network_simplex").status is Status.UNBOUNDED
     # The prepared problem still solves the costs it accepts.
     assert prepared.solve((1, 1, 3)).objective == 2
+
+
+def test_ints_among_float_costs_are_read_as_floats_up_to_2_53() -> None:
+    two = Digraph.from_arcs(2, [(0, 1), (0, 1)])
+    mixed = FlowProblem(two, upper=(1, 1), cost=(2**53, 0.5), supply=(1, -1))
+    found = solve(mixed, method="highs")
+    assert (found.flow, found.objective) == ((0, 1), 0.5)
+    for cost in ((2**60, 0.5), (0.5, -(2**53) - 1), (2**70, 0.5)):
+        beyond = mixed.with_cost(cost)
+        big = next(c for c in cost if isinstance(c, int))
+        message = (
+            "highs reads costs that hold a float as floats, and the int cost of "
+            f"arc {cost.index(big)}, {big}, is beyond 2**53 in absolute value, "
+            "where floats do not hold every int; use network_simplex, which "
+            "reads the costs as given"
+        )
+        with pytest.raises(CsgraphDomainError, match=re.escape(message)):
+            solve(beyond, method="highs")
+        assert solve(beyond, method="network_simplex").optimal
 
 
 def test_bounds_and_supplies_are_exact_below_2_53_and_refused_from_it() -> None:

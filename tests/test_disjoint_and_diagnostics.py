@@ -183,8 +183,9 @@ def test_uniqueness_matches_enumeration(problem: FlowProblem) -> None:
 def test_flow_ranges_add_up_the_solves_of_a_prepared_problem(
     method: str, problem: FlowProblem
 ) -> None:
-    # DE14: the ranges run the kernel of Prepared.solve, which builds no
-    # result; ranges and counters are those of the public solves.
+    # Each new cost vector costs a solve, no result built: the ranges run
+    # the kernel of Prepared.solve, which builds none; ranges and counters
+    # are those of the public solves.
     ranges = flow_ranges(problem, method=method, at_optimum=False)
     if ranges.status is not Status.OPTIMAL:
         return

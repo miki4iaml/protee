@@ -16,10 +16,10 @@ choose it, and gives dated measurements.
 | | In pure Python | Backed by SciPy |
 |---|---|---|
 | Numbers | ints of any size, fractions and decimals, exactly; floats, as Python computes them | 64-bit floats, or 32-bit ints for the maximum flow, within a declared domain |
-| Beyond the domain | no domain to leave | refused, with a `ValueError` that names a method in pure Python, exact there |
-| Certificates | computed by the method | computed or checked by protee around SciPy: shortest path tree, minimum cut, potentials, improving cycle, violated cut |
+| Beyond the domain | no domain to leave | refused, with a `ValueError` that names a method in pure Python, which reads the numbers as given |
+| Certificates | computed by the method | computed or checked by protee around SciPy: distances, shortest path tree, minimum cut, potentials, assignment, improving cycle, violated cut |
 | Counters | the work of the algorithm | protee's work around SciPy, not comparable with those in pure Python |
-| `engine` | `None` | SciPy and its version, for instance `"scipy 1.18.1"` |
+| `engine` | `None` | SciPy, its version and the platform, for instance `"scipy 1.18.1 (win-amd64)"` |
 | Imports | neither NumPy nor SciPy | NumPy and SciPy, at the first call only: `import protee.paths` and `import protee.flow` stay without them |
 
 When both realizations of one algorithm exist, the one backed by SciPy
@@ -32,10 +32,19 @@ solved by HiGHS, and `jonker_volgenant`, SciPy's assignment.
 
 A method backed by SciPy refuses the numbers it would round, or that
 SciPy would compute wrongly, with a `ValueError` whose message names a
-method in pure Python, exact on them: the caller falls back on it
-explicitly. The one fallback protee makes itself is recorded in the
-result: the maximum flow that supports a minimum cost flow method
-([below](#minimum-cost-flow-and-disjoint-paths)). The first call on a
+method in pure Python, which reads them as given: the caller falls back
+on it explicitly. Ints stay ints: protee reads them one by one, never
+through NumPy's promotions (which turn `[1, 2**63 + 1]` into floats), and
+refuses those whose sums a float would round. Numbers given with a float
+among them are read as floats, as SciPy reads them: an int among them
+must be at most `2**53` in absolute value, which a float holds exactly,
+wherever it is in the list; beyond, it is refused. An excluded arc,
+which SciPy never reads, is left out of both rules.
+Numbers that the method in pure Python refuses as well (a weight not
+finite or negative, floats whose sums could overflow) raise a
+`ValueError` that names no other method. The one fallback protee makes itself is
+recorded in the result: the maximum flow that supports a minimum cost
+flow method ([below](#minimum-cost-flow-and-disjoint-paths)). The first call on a
 graph builds an array view of it (its arcs and their compressed sparse
 rows, in NumPy arrays), kept in the graph for the next calls, and left
 out when the graph is pickled or copied.
@@ -50,12 +59,12 @@ named rule with a bound and its gap.
 
 | Problem | In pure Python | Backed by SciPy | Domain of the method backed by SciPy |
 |---|---|---|---|
-| shortest paths (`protee.paths`) | `dijkstra` | `dijkstra_csgraph` | non-negative int weights whose sum over the arcs not excluded is below `2**53`, or floats |
+| shortest paths (`protee.paths`) | `dijkstra` | `dijkstra_csgraph` | non-negative int weights whose sum over the arcs not excluded is below `2**53`, or floats (an int among them at most `2**53`) |
 | maximum flow (`max_flow`) | `dinic`, `edmonds_karp` | `dinic_csgraph` | between two nodes, the capacities in both directions sum to at most `2**31 - 1` |
 | feasibility (`check_feasibility`) | `dinic`, `edmonds_karp` | `dinic_csgraph` | the same once the lower bounds are removed, and each supply and each demand at most `2**31 - 1` |
-| minimum cost flow (`solve`, `prepare`) and disjoint paths (`disjoint_paths`) | `successive_shortest_paths`, `network_simplex`, `cycle_canceling` | `successive_shortest_paths_csgraph` | int costs whose absolute sum, times 3, is below `2**53`, or floats; capacities and absolute supplies of the standard form summing below `2**62` |
-| | | `highs` | absolute bounds and supplies summing below `2**53`, and so the absolute int costs; or float costs |
-| assignment (`assignment`) | `network_simplex`, `greedy` | `jonker_volgenant` | int costs with `2 (r + c') max abs(c)` below `2**53`, `r` rows and `c'` columns once repeated by their capacity; or floats |
+| minimum cost flow (`solve`, `prepare`) and disjoint paths (`disjoint_paths`) | `successive_shortest_paths`, `network_simplex`, `cycle_canceling` | `successive_shortest_paths_csgraph` | int costs whose absolute sum, times 3, is below `2**53`, or floats (an int among them at most `2**53` in absolute value); capacities and absolute supplies of the standard form summing below `2**62` |
+| | | `highs` | absolute bounds and supplies summing below `2**53`, and so the absolute int costs; or float costs (an int among them at most `2**53` in absolute value) |
+| assignment (`assignment`) | `network_simplex`, `greedy` | `jonker_volgenant` | int costs with `2 (r + c') max abs(c)` below `2**53`, `r` rows and `c'` columns once repeated by their capacity; or floats (an int among them at most `2**53` in absolute value) |
 
 ## Shortest paths
 
@@ -66,9 +75,16 @@ same `ShortestPaths`; only the name of the method changes.
   below `2**53` exactly, and so every sum below it: on int weights whose
   sum over the arcs not excluded is below `2**53`, every distance is
   exact, and an int. On floats, the distances are those of `dijkstra`
-  on the same floats, to the bit. Refused, with a message that names
-  `dijkstra`: a fraction, a decimal, an int beyond 64 bits, int weights
-  that sum to `2**53` or more, a `numpy.longdouble`.
+  on the same floats, to the bit; weights that hold a float are read as
+  floats, each int exactly, up to `2**53`. Refused, with a message that
+  names `dijkstra`: a fraction, a decimal, int weights that sum to
+  `2**53` or more (`[1, 2**63 + 1]` included), an int beyond `2**53`
+  among floats, a `numpy.longdouble`.
+- **Check.** protee checks SciPy's distances before it builds the tree:
+  no arc reaches its head below its distance (a node SciPy did not reach
+  counting at infinity), and every node at a finite distance has a path
+  of tight arcs from a source. A wrong answer raises a `RuntimeError`,
+  never a wrong result.
 - **Tree.** SciPy works on pairs of nodes: it keeps the cheapest of
   parallel arcs, returns predecessor nodes, and warns that, when several
   solutions are valid, its output may vary with the versions of SciPy
@@ -76,7 +92,7 @@ same `ShortestPaths`; only the name of the method changes.
   rebuilds a canonical tree: the tight arcs, the fewest arcs from a
   source, then the smallest arc index.
 - **Determinism.** Every field of the result but `engine` is the same
-  whatever the version of SciPy.
+  whatever the engine (the version of SciPy, the platform).
 - **Target.** SciPy does not stop at a target: every distance is final.
   `dijkstra` stops once the target is settled.
 - **When.** Large graphs, and many calls on the same graph. `dijkstra`
@@ -111,8 +127,8 @@ SciPy (`scipy.sparse.csgraph.maximum_flow`).
   conserved and that the cut has its value: an inconsistent answer of
   SciPy raises a `RuntimeError`, never a wrong result.
 - **Determinism.** The value and the minimum cut (the smallest source
-  side, the same for every maximum flow) do not depend on the version of
-  SciPy; the flow of each pair of nodes may.
+  side, the same for every maximum flow) do not depend on the engine; the
+  flow of each pair of nodes may.
 - **When.** Large networks, above all with varied capacities, where
   `dinic` in pure Python takes about a minute on the reference graph
   ([measurements](#measurements)). `dinic` beyond the domain.
@@ -130,12 +146,13 @@ slackness, exactly on ints).
 
 - **Domain.** Int costs whose absolute sum, times 3, is below `2**53`:
   the potentials stay within that sum, the reduced costs within three
-  times it, and every sum SciPy computes is exact. Or float costs. The
+  times it, and every sum SciPy computes is exact. Or float costs, an
+  int among them at most `2**53` in absolute value. The
   capacities and the absolute supplies of the standard form sum below
   `2**62`, so that the flow stays within 64-bit ints. Beyond, a message
   names `successive_shortest_paths`.
 - **Determinism.** Every field of the result but `engine` is the same
-  whatever the version of SciPy. When several optima exist, its flow may
+  whatever the engine. When several optima exist, its flow may
   differ from that of `successive_shortest_paths`, never the optimal
   value.
 - **When.** A few units of flow on a large network, such as k disjoint
@@ -153,14 +170,14 @@ slackness, exactly for int costs. An answer that fails a check raises a
 
 - **Domain.** The absolute lower bounds, finite upper bounds and
   supplies sum below `2**53`, and so do the absolute int costs (float
-  costs are accepted): every basic flow, potential and reduced cost is
-  then an int that a float holds. Beyond, a message names
-  `network_simplex`.
+  costs are accepted, an int among them at most `2**53` in absolute
+  value): every basic flow, potential and reduced cost is then an int
+  that a float holds. Beyond, a message names `network_simplex`.
 - **Determinism.** The flow and the potentials are those of the basis
   where HiGHS stops: when several optima exist, they may change with the
-  version of SciPy or with the platform. The optimal value does not, nor
-  do the improving cycle and the violated cut, which protee finds
-  itself.
+  version of SciPy or with the platform, both recorded in `engine`. The
+  optimal value does not, nor do the improving cycle and the violated
+  cut, which protee finds itself.
 - **When.** As the linear-programming reference beside the network
   methods, for comparisons, on small and medium networks: at scale, it
   is much slower than successive shortest paths
@@ -185,15 +202,17 @@ vector starting from the last basis, and the basis that
 cost matrix, each column repeated by its capacity.
 
 - **Domain.** Int costs with `2 (r + c') max abs(c)` below `2**53`, or
-  floats. Beyond, a message names `network_simplex`, exact on ints of
-  any size.
-- **Guards.** SciPy returns no dual values: protee recovers them from
-  the residual network of the assignment. Given more rows than columns,
+  floats, an int among them at most `2**53` in absolute value. Beyond, a
+  message names `network_simplex`, exact on ints of any size.
+- **Guards.** protee checks SciPy's answer: each row assigned once, no
+  forbidden pair, no column beyond its capacity. SciPy returns no dual
+  values: protee recovers them from the residual network of the
+  assignment, which proves it optimal. Given more rows than columns,
   SciPy assigns some rows only, without error: protee never gives it
   such a matrix.
 - **Determinism.** When several optima exist, the assignment, and the
-  dual values protee derives from it, may change with the version of
-  SciPy; its cost and its Hall set do not.
+  dual values protee derives from it, may change with the engine; its
+  cost and its Hall set do not.
 - **When.** The matrix holds `r` times `c'` floats: its size, not that
   of a road network, bounds the problem. `network_simplex` for exact
   numbers beyond the domain, and for a warm start on new costs.
@@ -203,18 +222,20 @@ The worked example is in [results](results.md#an-assignment-under-capacities).
 ## Determinism and the engine
 
 A method backed by an external engine is deterministic for a given
-version of that engine. Its result records the engine and its version in
-`engine`, outside `inputs`: two results that differ only by their engine
-share their fingerprint, and do not compare equal. The status, the
-optimal value and the certificates never depend on the engine; a
-solution among several optima may.
+engine. Its result records the engine, its version and the platform in
+`engine` (`"scipy 1.18.1 (win-amd64)"`), outside `inputs`: two results
+that differ only by their engine share their fingerprint, and do not
+compare equal. The status, the optimal value and the certificates of
+infeasibility and unboundedness never depend on the engine; a solution
+among several optima, and its dual values, may. The provenance of a
+result (`protee.constraints.provenance`) records its engine.
 
-| Method | The same whatever the version of SciPy | May change with it, when several optima exist |
+| Method | The same whatever the engine | May change with it, when several optima exist |
 |---|---|---|
 | `dijkstra_csgraph` | every field but `engine` | nothing |
 | `dinic_csgraph` | the value, the minimum cut | the flow of each pair of nodes |
 | `successive_shortest_paths_csgraph` | every field but `engine` | nothing |
-| `highs` | the status, the optimal value, the improving cycle, the violated cut | the flow and the potentials, with the platform as well |
+| `highs` | the status, the optimal value, the improving cycle, the violated cut | the flow and the potentials |
 | `jonker_volgenant` | the status, the cost, the Hall set | the assignment and its dual values |
 
 ## Measurements
@@ -313,10 +334,11 @@ What the figures show:
   `successive_shortest_paths_csgraph` on the reduced graph, and 57
   times slower on the reference graph by arcs, in 2.5 times its memory:
   the gap grows with the network. For 3 paths, successive shortest
-  paths make 3 augmentations, one Dijkstra each (counters
-  `augmentations`, `csgraph_calls`); the dual simplex works on a linear
-  program of one row per node and one column per arc (counters
-  `lp_rows`, `lp_columns`).
+  paths make 3 augmentations, one Dijkstra each (counter
+  `augmentations`; `csgraph_calls` counts two calls to SciPy per
+  augmentation, the distances and the depths of the tree); the dual
+  simplex works on a linear program of one row per node and one column
+  per arc (counters `lp_rows`, `lp_columns`).
 
 ## Out of reach at scale
 

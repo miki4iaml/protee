@@ -53,6 +53,11 @@ class Provenance:
         fix it; sorted, without duplicate. The fingerprint of the inputs
         covers every input of every derivation, not only those that fix a
         value.
+    engine : str or None
+        The external engine of the method, its version and the platform,
+        taken from a result built on :class:`~protee.results.ResultCore`
+        (:attr:`~protee.results.ResultCore.engine`); ``None`` for a method
+        in pure Python, or a result that does not carry it.
     """
 
     method: str
@@ -64,6 +69,7 @@ class Provenance:
     result: str
     counters: Mapping[str, int]
     derivations: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = ()
+    engine: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "parameters", freeze(dict(self.parameters)))
@@ -77,22 +83,24 @@ class Provenance:
         result can be reused instead of recomputed.
 
         Its solution and counters may differ from a recomputation: after a
-        warm start, when several optima exist, or when an input that
-        decides the result is left out of the fingerprint (the feasibility
-        test of a conflict or a relaxation, a callable). See
-        :attr:`protee.results.ResultCore.inputs`.
+        warm start or under another engine (:attr:`engine`), when several
+        optima exist, or when an input that decides the result is left out
+        of the fingerprint (the feasibility test of a conflict or a
+        relaxation, a callable). See :attr:`protee.results.ResultCore.inputs`.
         """
         return (self.inputs, self.version) == (other.inputs, other.version)
 
     def differences(self, other: Provenance) -> tuple[str, ...]:
         """The fields that differ.
 
-        ``result`` alone means a recomputation from the same inputs gave
-        another result. It is expected after a warm start that found
-        another optimum, or when a callable input (a feasibility test) has
-        changed; otherwise it must be reported.
+        ``result`` alone means a recomputation from the same inputs, by the
+        same engine, gave another result. It is expected after a warm start
+        that found another optimum, or when a callable input (a feasibility
+        test) has changed; otherwise it must be reported. ``engine`` with
+        ``result`` is expected: the fingerprint of a result covers its
+        engine, and another engine may find another optimum among several.
         """
-        names = ("method", "parameters", "version", "inputs", "result")
+        names = ("method", "parameters", "version", "engine", "inputs", "result")
         return tuple(n for n in names if getattr(self, n) != getattr(other, n))
 
 
@@ -109,10 +117,10 @@ def provenance(
     """Record the provenance of a result.
 
     A result built on :class:`~protee.results.ResultCore` carries its
-    method, parameters, counters and version: they are taken from it,
-    unless given; the fingerprint of its own inputs enters
-    :attr:`Provenance.inputs`. Any other result needs its method and
-    parameters.
+    method, parameters, counters, version and engine: they are taken from
+    it, unless given (the engine always); the fingerprint of its own
+    inputs enters :attr:`Provenance.inputs`. Any other result needs its
+    method and parameters.
 
     Parameters
     ----------
@@ -150,6 +158,7 @@ def provenance(
             )
         recorded_by = version("protee")
         own: tuple[str, ...] = ()
+        engine = None
     else:
         if method is not None and method != core.method:
             raise ValueError(
@@ -160,6 +169,7 @@ def provenance(
         counters = core.counters if counters is None else counters
         recorded_by = core.version
         own = (core.inputs,)
+        engine = core.engine
     params = freeze(parameters)
     recorded = []
     derived: set[tuple[str, str, str, str, tuple[str, ...]]] = set()
@@ -183,6 +193,7 @@ def provenance(
         result=fingerprint(result),
         counters=FrozenMap(counters or {}),
         derivations=tuple(sorted(derived)),
+        engine=engine,
     )
 
 

@@ -65,8 +65,9 @@ class DisjointPaths(ResultCore):
     backed by SciPy (``max_flow_csgraph_calls``, ``max_flow_node_pairs``
     and ``max_flow_reached_nodes``), with ``dinic`` as its fallback beyond
     its domain (never reached with unit capacities). ``inputs`` covers the
-    graph, the costs, the source, the target and ``k``; ``engine`` (SciPy
-    and its version, for a method backed by SciPy) is outside it.
+    graph, the costs, the source, the target and ``k``; ``engine`` (SciPy,
+    its version and the platform, for a method backed by SciPy) is outside
+    it.
     """
 
     paths: tuple[tuple[int, ...], ...] = ()
@@ -170,20 +171,20 @@ def disjoint_paths(
     ValueError
         If a cost is negative, ``k < 1``, the nodes are not distinct, or
         the method is unknown. For ``successive_shortest_paths_csgraph``,
-        int costs whose sum, times 3, reaches ``2**53`` raise a subclass of
-        ``ValueError`` (``CsgraphDomainError``) that points to
-        ``successive_shortest_paths``, exact on them; for ``highs``, int
-        costs whose absolute sum reaches ``2**53``, pointing to
-        ``network_simplex``.
+        int costs whose sum, times 3, reaches ``2**53``, with a message
+        that points to ``successive_shortest_paths``, exact on them; for
+        ``highs``, int costs whose absolute sum reaches ``2**53``, pointing
+        to ``network_simplex``. For both, an int beyond ``2**53`` among
+        costs that hold a float, which they read as floats.
 
     Notes
     -----
     The paths of ``successive_shortest_paths_csgraph`` depend on the
-    inputs only, not on the version of SciPy (see
-    :func:`~protee.flow.solve`); so do ``max_paths`` and the cut of an
-    infeasible problem, which ``dinic_csgraph`` finds. Those of ``highs``,
-    when several sets of paths have the least cost, may change with the
-    version of SciPy or the platform; their cost does not.
+    inputs only, not on the engine (see :func:`~protee.flow.solve`); so do
+    ``max_paths`` and the cut of an infeasible problem, which
+    ``dinic_csgraph`` finds. Those of ``highs``, when several sets of paths
+    have the least cost, may change with the version of SciPy or the
+    platform, both named by ``engine``; their cost does not.
     """
     if disjoint not in ("nodes", "arcs"):
         raise ValueError(f"disjoint must be 'nodes' or 'arcs', got {disjoint!r}")

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import sysconfig
 from collections.abc import Callable, Collection, Sequence
 
 import networkx as nx
@@ -195,7 +196,7 @@ def test_dijkstra_csgraph_conforms(case: Case, early: bool) -> None:
         "reached_nodes",
         "tight_arcs",
     }
-    assert r.engine == f"scipy {scipy.__version__}"
+    assert r.engine == f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
     # Every distance is final, even with a target.
     expected = admitted_distances(g, w, s, excluded)
     assert {v: d for v, d in enumerate(r.distance) if d != math.inf} == expected

@@ -37,8 +37,8 @@ class Feasibility(ResultCore):
     for ``dinic`` and ``edmonds_karp``; ``csgraph_calls``, ``node_pairs``
     and ``reached_nodes`` for ``dinic_csgraph``, on the network of ``n +
     2`` nodes, the super-source on the source side. ``inputs`` covers the
-    problem; ``engine`` (SciPy and its version, for ``dinic_csgraph``) is
-    outside it.
+    problem; ``engine`` (SciPy, its version and the platform, for
+    ``dinic_csgraph``) is outside it.
     """
 
     flow: tuple[int, ...] | None = None
@@ -179,9 +179,9 @@ def check_feasibility(problem: FlowProblem, *, method: MaxFlowMethod) -> Feasibi
     ------
     ValueError
         If the method is unknown. For ``dinic_csgraph``, bounds or supplies
-        outside its domain, which ``dinic`` computes exactly, raise a
-        subclass of ``ValueError`` (``CsgraphDomainError``) whose message
-        names the first supply, demand or pair of nodes beyond it.
+        outside its domain (see Notes), which ``dinic`` computes exactly:
+        the message names the first supply, demand or pair of nodes beyond
+        it, and points to ``dinic``.
 
     Notes
     -----
@@ -191,8 +191,8 @@ def check_feasibility(problem: FlowProblem, *, method: MaxFlowMethod) -> Feasibi
     ``2**31 - 1``, and so the upper minus lower bounds between two nodes,
     both directions summed, an arc without upper bound standing for the
     total supply. Its status and certificate depend on the inputs only;
-    its flow is deterministic for a given version of SciPy, recorded in
-    ``engine``.
+    its flow is deterministic for a given engine (SciPy, its version and
+    the platform), recorded in ``engine``.
     """
     flow, cut, counters = _feasible_flow(problem, method)
     return Feasibility(
