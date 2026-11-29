@@ -8,7 +8,10 @@
 - :func:`unattainable_bounds`: bounds that no feasible flow reaches;
 - :func:`optimum_uniqueness`: whether an optimal flow is the only one,
   with an exact test (no perturbation), and a direction of alternative
-  optima when it is not.
+  optima when it is not;
+- :func:`basis_optimality`: for many cost vectors at once, whether the
+  optimal basis of a prepared network simplex stays optimal, without a
+  pivot.
 
 Each diagnostic returns a result built on the common result model of
 :mod:`protee.results`. A diagnostic is a method of its own, listed by
@@ -17,7 +20,8 @@ is the name of the diagnostic, and the minimum cost flow method it runs,
 the ``method`` argument, is the parameter ``method``, so that
 ``flow_ranges(problem, **result.parameters)`` replays the call. The
 counters add up the work of every inner solve, under the names of the
-flow method, and count the solves.
+flow method, and count the solves. :func:`basis_optimality` runs no
+method: it reads the basis of a problem prepared for ``network_simplex``.
 
 Provisional API (until version 1.0).
 """
@@ -28,11 +32,19 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from protee._numbers import python_vectors
 from protee.flow._feasibility import _feasible_flow
-from protee.flow._methods import _zero_counters, prepare, solve
-from protee.flow._normal import signed_costs, tolerance_for
-from protee.flow._problem import FlowProblem
+from protee.flow._methods import (
+    Prepared,
+    _PreparedSimplex,
+    _zero_counters,
+    prepare,
+    solve,
+)
+from protee.flow._normal import check_float_costs, signed_costs, tolerance_for
+from protee.flow._problem import FlowProblem, Sense, _check_sense, _is_cost
 from protee.flow._registry import (
+    BASIS_OPTIMALITY,
     FLOW_RANGES,
     OPTIMUM_UNIQUENESS,
     UNATTAINABLE_BOUNDS,
@@ -44,9 +56,11 @@ from protee.results import Certificate, ResultCore, Status
 from protee.structure import strong_components
 
 __all__ = [
+    "BasisOptimality",
     "FlowRanges",
     "UnattainableBounds",
     "Uniqueness",
+    "basis_optimality",
     "flow_ranges",
     "optimum_uniqueness",
     "reduced_costs",
@@ -488,3 +502,236 @@ def _direction(
                     return (edges[forward], *(edges[f] for f in back))
                 parent[_find(parent, t)] = _find(parent, h)
     return None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BasisOptimality(ResultCore):
+    """Outcome of :func:`basis_optimality`.
+
+    On top of the fields of :class:`~protee.results.ResultCore`: the status
+    is ``optimal`` (the question is answered exactly, for every vector);
+    ``method`` is ``"basis_optimality"``; ``parameters`` is empty. Each
+    field below but ``flow`` has one entry per cost vector, in the order
+    of the vectors.
+
+    Attributes
+    ----------
+    flow : tuple of int
+        The flow of the basis, the optimal flow of the last solve of the
+        prepared problem, the same for every vector.
+    optimal : tuple of bool
+        Whether the basis stays optimal for the vector: the potentials of
+        its spanning tree prove ``flow`` optimal for these costs.
+        ``False`` does not mean that ``flow`` is not optimal (see
+        :func:`basis_optimality`).
+    breaking : tuple of tuple of int
+        The arcs that break the basis, in increasing order, empty when it
+        stays optimal: arcs out of the tree whose reduced cost is negative
+        while their flow is below its upper bound, or positive while it is
+        above its lower bound.
+    objective : tuple of int or float or None
+        The value of ``flow`` for the vector, in the sense of the vectors,
+        when the basis stays optimal (the optimal value); ``None``
+        otherwise.
+    potentials : tuple of tuple of int or float, or None
+        The potentials of the spanning tree for the vector, of the
+        minimization form, when the basis stays optimal: the certificate
+        of optimality of ``flow``, in the convention of
+        :class:`~protee.flow.FlowResult`; ``None`` otherwise.
+
+    Notes
+    -----
+    ``counters``: ``vectors``, the number of cost vectors; ``tree_levels``,
+    the depth of the spanning tree, the number of array steps that compute
+    the potentials (zero without a vector); ``priced_arcs``, the reduced
+    costs computed, the number of vectors times the arcs out of the tree.
+    The work of a first solve of a prepared problem never solved is not
+    counted (see :func:`basis_optimality`).
+
+    ``inputs`` covers the problem of the last solve (graph, bounds, costs,
+    supplies, sense), the pivot rule of the prepared problem, the cost
+    vectors and their sense. Like the flow of a warm start, the basis may
+    depend on the costs solved before when several optima exist, which the
+    fingerprint does not cover (``docs/results.md``).
+    """
+
+    flow: tuple[int, ...]
+    optimal: tuple[bool, ...]
+    breaking: tuple[tuple[int, ...], ...]
+    objective: tuple[Number | None, ...]
+    potentials: tuple[tuple[Number, ...] | None, ...]
+
+
+def _cost_problems(
+    costs: Sequence[Sequence[Number]], problem: FlowProblem, sense: Sense
+) -> list[FlowProblem]:
+    """``problem`` with each cost vector, checked as
+    :meth:`FlowProblem.with_cost` and :func:`~protee.flow.prepare` check
+    costs."""
+    try:
+        rows = python_vectors(costs)
+    except TypeError:
+        raise TypeError(
+            "costs must be a sequence of cost vectors, each with one cost per arc"
+        ) from None
+    m = problem.graph.m
+    found = []
+    for k, row in enumerate(rows):
+        if len(row) != m:
+            raise ValueError(f"cost vector {k}: expected {m} costs, got {len(row)}")
+        for a, x in enumerate(row):
+            if not _is_cost(x):
+                raise TypeError(f"costs[{k}][{a}] must be a finite number, got {x!r}")
+        try:
+            vector = problem.with_cost(row, sense)
+            check_float_costs(vector)
+        except ValueError as error:
+            raise ValueError(f"cost vector {k}: {error}") from None
+        found.append(vector)
+    return found
+
+
+def basis_optimality(
+    prepared: Prepared,
+    costs: Sequence[Sequence[Number]],
+    *,
+    sense: Sense | None = None,
+) -> BasisOptimality:
+    """Whether the optimal basis of a prepared network simplex stays optimal
+    for each of many cost vectors.
+
+    The basis is the optimal spanning tree of the last solve of
+    ``prepared``, with its flow. For each vector, the potentials of the
+    tree and the reduced costs of the arcs out of it are computed for all
+    the vectors at once, by array operations level by level of the tree
+    (NumPy, imported on demand), without a pivot. The basis stays optimal
+    when no arc breaks it: an arc whose reduced cost is negative while its
+    flow is below its upper bound, or positive while it is above its lower
+    bound. The bounds and the supplies are those of the prepared problem;
+    only the costs change.
+
+    The workflow of many weightings of one problem: prepare, solve once,
+    test every vector here, then solve again, with a warm start, only the
+    vectors that break the basis.
+
+    **What the answer proves.** A basis that stays optimal proves its flow
+    optimal for the vector, with the potentials of the tree as the
+    certificate: the test is sufficient. It is not necessary: when the
+    basis is degenerate (an arc of the tree at one of its bounds), a basis
+    that breaks may still carry an optimal flow, which another basis of
+    the same flow would prove; only a solve of the vector settles it.
+    ``optimal[k] is False`` says that this basis breaks, not that the flow
+    is not optimal. The answer also depends on the basis, hence on the
+    warm state of ``prepared``: when several optimal bases exist, the
+    costs solved before decide which one the last solve kept, and a vector
+    may keep one and break another.
+
+    Parameters
+    ----------
+    prepared : Prepared
+        A problem prepared for ``network_simplex``
+        (``prepare(problem, method="network_simplex")``), whose last solve
+        is optimal. Never solved, it is solved first, for its prepared
+        costs (that solve changes its state, as ``prepared.solve()``
+        would).
+    costs : sequence of sequence of int or float
+        ``K`` cost vectors, one cost per arc in each: sequences, or a NumPy
+        array of two dimensions (NumPy numbers read as Python numbers).
+        ``K = 0`` is allowed. Int costs are exact, whatever their size;
+        float costs are compared with the tolerance of the minimum cost
+        flow methods.
+    sense : {"min", "max"}, optional
+        The sense of the vectors; that of the last solve by default.
+
+    Returns
+    -------
+    BasisOptimality
+        Status ``optimal``; per vector, whether the basis stays optimal,
+        the arcs that break it, and, when it stays optimal, the objective
+        and the potentials.
+
+    Raises
+    ------
+    ValueError
+        If ``prepared`` was prepared for another method; if its last solve
+        is not optimal (infeasible or unbounded: there is no optimal
+        basis); if a vector does not have one cost per arc, or is refused
+        as :func:`~protee.flow.prepare` refuses float costs too large; if
+        the sense is unknown; or if, with float costs, the objective of a
+        vector that keeps the basis is beyond the float range.
+    TypeError
+        If ``prepared`` is not a prepared problem, ``costs`` not a sequence
+        of vectors, or a cost not a finite number.
+
+    Examples
+    --------
+    >>> from protee.flow import FlowProblem, prepare
+    >>> from protee.graph import Digraph
+    >>> g = Digraph.from_arcs(2, [(0, 1), (0, 1)])
+    >>> p = FlowProblem(g, cost=(1, 2), supply=(1, -1))
+    >>> prepared = prepare(p, method="network_simplex")
+    >>> found = basis_optimality(prepared, [(1, 3), (2, 1)])
+    >>> found.optimal, found.breaking, found.objective
+    ((True, False), ((), (1,)), (1, None))
+    """
+    if not isinstance(prepared, Prepared):
+        raise TypeError(f"basis_optimality reads a prepared problem, got {prepared!r}")
+    if prepared.method.name != "network_simplex":
+        raise ValueError(
+            "basis_optimality reads the basis of network_simplex; prepare("
+            f"problem, method='network_simplex'), not {prepared.method.name!r}"
+        )
+    assert isinstance(prepared, _PreparedSimplex)  # its only factory
+    last = prepared._last
+    if last is None:
+        last = prepared._solve()
+    if last.status is not Status.OPTIMAL:
+        raise ValueError(
+            "the last solve of the prepared problem is not optimal: "
+            "there is no optimal basis"
+        )
+    assert last.flow is not None  # an optimal solve has a flow
+    problem, flow = last.problem, last.flow
+    sense = problem.sense if sense is None else sense
+    _check_sense(sense)
+    vectors = _cost_problems(costs, problem, sense)
+    breaking: tuple[tuple[int, ...], ...] = ()
+    potentials: tuple[tuple[Number, ...], ...] = ()
+    counters = {"vectors": len(vectors), "tree_levels": 0, "priced_arcs": 0}
+    if vectors:
+        from protee.flow._basis import price
+
+        found = price(
+            prepared._simplex.basis(),
+            problem.graph.tails,
+            problem.graph.heads,
+            [hi is None or x < hi for x, hi in zip(flow, problem.upper, strict=True)],
+            [x > lo for x, lo in zip(flow, problem.lower, strict=True)],
+            [signed_costs(vector) for vector in vectors],
+        )
+        breaking, potentials = found.breaking, found.potentials
+        counters["tree_levels"] = found.levels
+        counters["priced_arcs"] = found.priced_arcs
+    kept = tuple(not arcs for arcs in breaking)
+    return BasisOptimality(
+        status=Status.OPTIMAL,
+        method=BASIS_OPTIMALITY.name,
+        guarantee=BASIS_OPTIMALITY.guarantee,
+        counters=counters,
+        flow=flow,
+        optimal=kept,
+        breaking=breaking,
+        objective=tuple(
+            v.objective(flow) if ok else None
+            for v, ok in zip(vectors, kept, strict=True)
+        ),
+        potentials=tuple(
+            pi if ok else None for pi, ok in zip(potentials, kept, strict=True)
+        ),
+        _sources=(
+            problem,
+            dict(prepared.parameters),
+            tuple(vector.cost for vector in vectors),
+            sense,
+        ),
+    )

@@ -113,6 +113,9 @@ class Prepared(ABC):
         self._normal = normalize(problem)
         self._unbounded = UnboundedCheck(problem)
         self._feasibility: Feasibility | None = None
+        #: What the last solve found, ``None`` before the first one; read
+        #: by :func:`protee.flow.diagnostics.basis_optimality`.
+        self._last: _Outcome | None = None
 
     def feasibility(self) -> Feasibility:
         """Feasibility of the prepared structure, computed once: it does not
@@ -162,7 +165,13 @@ class Prepared(ABC):
         self, cost: Sequence[Number] | None = None, sense: Sense | None = None
     ) -> _Outcome:
         """The kernel of :meth:`solve`: the same work, the same flow,
-        potentials and counters, without the objective nor a result."""
+        potentials and counters, without the objective nor a result. The
+        outcome is kept as the last solve; refused costs change nothing."""
+        found = self._find(cost, sense)
+        self._last = found
+        return found
+
+    def _find(self, cost: Sequence[Number] | None, sense: Sense | None) -> _Outcome:
         problem = self.problem
         if cost is not None or sense is not None:
             problem = problem.with_cost(problem.cost if cost is None else cost, sense)

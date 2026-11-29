@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `protee.flow.diagnostics.basis_optimality`: for many cost vectors at once (array
+  operations on the optimal spanning tree of a prepared `network_simplex`), whether the
+  optimal basis stays optimal, the arcs that break it, and, when it stays optimal, the
+  objective and the potentials that prove it; no pivot. A basis that breaks may still carry
+  an optimal flow when it is degenerate, and the answer depends on the basis the last solve
+  kept. For life-cycle profiles: which weightings keep the same optimal profile.
+
 ### Changed
 
 - Fingerprints: a NumPy array of one dimension counts as the list of its values, whatever

@@ -247,7 +247,8 @@ def test_fingerprint_without_numpy(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_results_and_paths_import_without_numpy() -> None:
     code = (
-        "import sys, protee.results, protee.paths, protee.flow; "
+        "import sys, protee.results, protee.paths, protee.flow, "
+        "protee.flow.diagnostics; "
         "assert not {'numpy', 'scipy'} & sys.modules.keys(), "
         "sorted({'numpy', 'scipy'} & sys.modules.keys())"
     )
