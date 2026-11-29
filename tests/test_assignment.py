@@ -9,13 +9,11 @@ from __future__ import annotations
 
 import math
 import re
-import sysconfig
 from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 import pytest
-import scipy
 from assignment_cases import (
     Matrix,
     check_assignment,
@@ -27,6 +25,7 @@ from assignment_cases import (
     networkx_value,
 )
 from hypothesis import example, given, settings
+from oracles import scipy_engine
 
 from protee import _csgraph
 from protee.flow import (
@@ -159,7 +158,7 @@ def test_seven_rows_four_columns_of_two_places() -> None:
     assert (jv.counters["lsa_calls"], jv.counters["matrix_columns"]) == (1, 8)
     assert jv.counters["hall_searches"] == 0
     assert 0 < jv.counters["dual_passes"] <= 7 + 4 + 2
-    assert jv.engine == f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
+    assert jv.engine == scipy_engine()
     assert ns.engine is None
     assert greedy.engine is None
     # Targets 1 and 3 closed: seven places, but row 5 admits these two only.
@@ -347,6 +346,24 @@ def test_ints_among_float_costs_are_read_as_floats_up_to_2_53() -> None:
         with pytest.raises(_csgraph.CsgraphDomainError, match=re.escape(message)):
             assignment(rows, method="jonker_volgenant")
         assert assignment(rows, method="network_simplex").status is Status.OPTIMAL
+
+
+def test_a_refusal_never_points_to_a_method_that_refuses_the_costs() -> None:
+    # 10**306 among floats: beyond 2**53, but too large as well for the
+    # flow network of network_simplex. jonker_volgenant then raises the
+    # ValueError of network_simplex, not a refusal that points to it.
+    rows: Matrix = [[10**306, 0.5]]
+    message = "the float costs are too large for the flow computations"
+    with pytest.raises(ValueError, match=message) as info:
+        assignment(rows, method="jonker_volgenant")
+    assert not isinstance(info.value, _csgraph.CsgraphDomainError)
+    with pytest.raises(ValueError, match=re.escape(str(info.value))):
+        assignment(rows, method="network_simplex")
+    # 10**300: network_simplex computes it, and the refusal points to it.
+    smaller: Matrix = [[10**300, 0.5]]
+    with pytest.raises(_csgraph.CsgraphDomainError, match="use network_simplex"):
+        assignment(smaller, method="jonker_volgenant")
+    assert assignment(smaller, method="network_simplex").cost == 0.5
 
 
 def test_floats_too_large_for_a_method() -> None:

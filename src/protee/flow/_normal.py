@@ -54,10 +54,24 @@ def check_float_costs(problem: FlowProblem) -> None:
         If the costs hold a float and ``16 (n + 1) (m + n)`` times the
         largest absolute cost is beyond the float range.
     """
-    cost = problem.cost
+    check_float_bound(problem.cost, problem.graph.n, problem.graph.m)
+
+
+def check_float_bound(cost: Sequence[Number], n: int, m: int) -> None:
+    """:func:`check_float_costs` of the costs ``cost`` of a network of
+    ``n`` nodes and ``m`` arcs, before it is built: the refusal of the
+    network simplex of an assignment, which
+    :func:`~protee.flow._assignment.jonker_volgenant_refusal` applies before
+    it points to that method.
+
+    Raises
+    ------
+    ValueError
+        If the costs hold a float and ``16 (n + 1) (m + n)`` times the
+        largest absolute cost is beyond the float range.
+    """
     if all(isinstance(c, int) for c in cost):
         return
-    n, m = problem.graph.n, problem.graph.m
     largest = max(abs(c) for c in cost)
     if 16 * (n + 1) * (m + n) * largest > sys.float_info.max:
         raise ValueError(

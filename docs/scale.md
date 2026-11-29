@@ -19,7 +19,7 @@ choose it, and gives dated measurements.
 | Beyond the domain | no domain to leave | refused, with a `ValueError` that names a method in pure Python, which reads the numbers as given |
 | Certificates | computed by the method | computed or checked by protee around SciPy: distances, shortest path tree, minimum cut, potentials, assignment, improving cycle, violated cut |
 | Counters | the work of the algorithm | protee's work around SciPy, not comparable with those in pure Python |
-| `engine` | `None` | SciPy, its version and the platform, for instance `"scipy 1.18.1 (win-amd64)"` |
+| `engine` | `None` | SciPy, its version, the operating system and the processor architecture of the process, for instance `"scipy 1.18.1 (win32, amd64)"` |
 | Imports | neither NumPy nor SciPy | NumPy and SciPy, at the first call only: `import protee.paths` and `import protee.flow` stay without them |
 
 When both realizations of one algorithm exist, the one backed by SciPy
@@ -39,12 +39,14 @@ refuses those whose sums a float would round. Numbers given with a float
 among them are read as floats, as SciPy reads them: an int among them
 must be at most `2**53` in absolute value, which a float holds exactly,
 wherever it is in the list; beyond, it is refused. An excluded arc,
-which SciPy never reads, is left out of both rules.
-Numbers that the method in pure Python refuses as well (a weight not
-finite or negative, floats whose sums could overflow) raise a
-`ValueError` that names no other method. The one fallback protee makes itself is
-recorded in the result: the maximum flow that supports a minimum cost
-flow method ([below](#minimum-cost-flow-and-disjoint-paths)). The first call on a
+which SciPy never reads, decides nothing: its weight only needs what the
+method in pure Python needs. Numbers that the method in pure Python
+refuses as well (a weight not finite or negative, floats whose sums
+could overflow) are checked first, and raise its own `ValueError`, not
+one that points to it: a refusal that points to a method in pure Python
+comes only for numbers that it accepts. The one fallback protee makes
+itself is recorded in the result: the maximum flow that supports a
+minimum cost flow method ([below](#minimum-cost-flow-and-disjoint-paths)). The first call on a
 graph builds an array view of it (its arcs and their compressed sparse
 rows, in NumPy arrays), kept in the graph for the next calls, and left
 out when the graph is pickled or copied.
@@ -79,12 +81,15 @@ same `ShortestPaths`; only the name of the method changes.
   floats, each int exactly, up to `2**53`. Refused, with a message that
   names `dijkstra`: a fraction, a decimal, int weights that sum to
   `2**53` or more (`[1, 2**63 + 1]` included), an int beyond `2**53`
-  among floats, a `numpy.longdouble`.
+  among floats, a `numpy.longdouble`. All of it is decided over the arcs
+  not excluded, as `dijkstra` decides it: the weight of an excluded arc
+  only needs to be a real number, non-negative and finite.
 - **Check.** protee checks SciPy's distances before it builds the tree:
-  no arc reaches its head below its distance (a node SciPy did not reach
-  counting at infinity), and every node at a finite distance has a path
-  of tight arcs from a source. A wrong answer raises a `RuntimeError`,
-  never a wrong result.
+  every source at 0, no distance negative, no arc reaching its head below
+  its distance (a node SciPy did not reach counting at infinity), and
+  every node at a finite distance with a path of tight arcs from a
+  source. Together, they prove the distances the shortest ones: a wrong
+  answer raises a `RuntimeError`, never a wrong result.
 - **Tree.** SciPy works on pairs of nodes: it keeps the cheapest of
   parallel arcs, returns predecessor nodes, and warns that, when several
   solutions are valid, its output may vary with the versions of SciPy
@@ -92,7 +97,8 @@ same `ShortestPaths`; only the name of the method changes.
   rebuilds a canonical tree: the tight arcs, the fewest arcs from a
   source, then the smallest arc index.
 - **Determinism.** Every field of the result but `engine` is the same
-  whatever the engine (the version of SciPy, the platform).
+  whatever the engine (its version, its build, the operating system, the
+  processor architecture).
 - **Target.** SciPy does not stop at a target: every distance is final.
   `dijkstra` stops once the target is settled.
 - **When.** Large graphs, and many calls on the same graph. `dijkstra`
@@ -175,9 +181,10 @@ slackness, exactly for int costs. An answer that fails a check raises a
   that a float holds. Beyond, a message names `network_simplex`.
 - **Determinism.** The flow and the potentials are those of the basis
   where HiGHS stops: when several optima exist, they may change with the
-  version of SciPy or with the platform, both recorded in `engine`. The
-  optimal value does not, nor do the improving cycle and the violated
-  cut, which protee finds itself.
+  version of SciPy, its build, the operating system or the processor
+  architecture; `engine` records all but the build. The optimal value
+  does not, nor do the improving cycle and the violated cut, which protee
+  finds itself.
 - **When.** As the linear-programming reference beside the network
   methods, for comparisons, on small and medium networks: at scale, it
   is much slower than successive shortest paths
@@ -203,7 +210,8 @@ cost matrix, each column repeated by its capacity.
 
 - **Domain.** Int costs with `2 (r + c') max abs(c)` below `2**53`, or
   floats, an int among them at most `2**53` in absolute value. Beyond, a
-  message names `network_simplex`, exact on ints of any size.
+  message names `network_simplex`, exact on ints of any size; float costs
+  too large for `network_simplex` as well raise its own `ValueError`.
 - **Guards.** protee checks SciPy's answer: each row assigned once, no
   forbidden pair, no column beyond its capacity. SciPy returns no dual
   values: protee recovers them from the residual network of the
@@ -221,11 +229,14 @@ The worked example is in [results](results.md#an-assignment-under-capacities).
 
 ## Determinism and the engine
 
-A method backed by an external engine is deterministic for a given
-engine. Its result records the engine, its version and the platform in
-`engine` (`"scipy 1.18.1 (win-amd64)"`), outside `inputs`: two results
-that differ only by their engine share their fingerprint, and do not
-compare equal. The status, the optimal value and the certificates of
+A method backed by an external engine gives the same result on the
+same inputs with the same installation of the engine. Its result records
+the engine, its version, the operating system and the processor
+architecture of the process in `engine` (`"scipy 1.18.1 (win32,
+amd64)"`), outside `inputs`; it does not name how the engine was built,
+and no environment variable changes it. Two results that differ only by
+their engine share their fingerprint, and do not compare equal. The
+status, the optimal value and the certificates of
 infeasibility and unboundedness never depend on the engine; a solution
 among several optima, and its dual values, may. The provenance of a
 result (`protee.constraints.provenance`) records its engine.

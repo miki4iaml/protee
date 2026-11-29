@@ -15,7 +15,7 @@ the conventions; the docstrings give the fields of each result type.
 | `parameters` | the options of the method, frozen; the defaults are included |
 | `counters` | deterministic work counters: the same on every run and every machine |
 | `version` | the version of protee that produced the result |
-| `engine` | the external engine of a method backed by one, its version and the platform (`"scipy 1.18.1 (win-amd64)"`); `None` for a method in pure Python |
+| `engine` | the external engine of a method backed by one, its version, the operating system and the processor architecture of the process (`"scipy 1.18.1 (win32, amd64)"`); `None` for a method in pure Python |
 | `bound`, `gap` | a bound on the optimal value and the absolute gap to it, when the method computes one |
 | `certificate` | why there is no solution, when the status is `infeasible` or `unbounded` |
 | `inputs` | SHA-256 fingerprint of the inputs, the method and its parameters, and the type of the result |
@@ -65,8 +65,7 @@ What a fingerprint tells:
 
 - **Determinism.** The same call on the same inputs gives the same
   result, counters included, on every machine; for a method backed by an
-  external engine (below), with the same engine: its version and the
-  platform.
+  external engine (below), with the same installation of the engine.
 - **Same fingerprint, same question.** Two results with the same `inputs`
   and the same `version` answer the same question on the same inputs: they
   have the same status and, for an exact method, the same optimal value.
@@ -94,10 +93,12 @@ What a fingerprint tells:
 
 A method backed by an external engine (`dijkstra_csgraph`, `dinic_csgraph`,
 the minimum cost flow methods `successive_shortest_paths_csgraph` and
-`highs`, and the assignment method `jonker_volgenant`, which call SciPy) is
-deterministic for a given engine. Its result records the engine, its
-version and the platform in `engine`, outside `inputs`: two results that
-differ only by their engine share their fingerprint, and do not compare
+`highs`, and the assignment method `jonker_volgenant`, which call SciPy)
+gives the same result on the same inputs with the same installation of
+that engine. Its result records the engine, its version, the operating
+system and the processor architecture of the process in `engine`,
+outside `inputs`, not how the engine was built: two results that differ
+only by their engine share their fingerprint, and do not compare
 equal. Their status, their optimal value and their certificates of
 infeasibility and unboundedness never depend on the engine; a solution
 among several optima, and its dual values, may. For `dijkstra_csgraph`,
@@ -114,7 +115,8 @@ same whatever the engine; when several optima exist, the flow may differ
 from that of the pure-Python `successive_shortest_paths`, never the
 optimal value. For `highs`, the flow and the potentials are those of the
 basis where HiGHS stops: when several optima exist, they may change with
-the version of SciPy or with the platform; the optimal value does not,
+the version of SciPy, its build, the operating system or the processor
+architecture; the optimal value does not,
 nor do the improving cycle and the violated cut, which protee finds
 itself. For `jonker_volgenant`, the assignment, and the dual values protee
 derives from it, may change with the engine when several optima exist;

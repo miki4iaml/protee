@@ -157,8 +157,9 @@ def run(net: Residual, s: int, t: int, method: str) -> tuple[int, dict[str, int]
 
 
 def engine(method: str) -> str | None:
-    """The external engine of the maximum flow ``method``, its version and
-    the platform; ``None`` for a method in pure Python."""
+    """The external engine of the maximum flow ``method``, its version,
+    the operating system and the processor architecture; ``None`` for a
+    method in pure Python."""
     if method != "dinic_csgraph":
         return None
     from protee._csgraph import ENGINE
@@ -219,8 +220,8 @@ class MaxFlowResult(ResultCore):
     SciPy: ordered pairs of distinct nodes joined by an arc) and
     ``reached_nodes`` (the nodes of ``source_side``). ``inputs`` covers
     the graph, the capacities, the source and the target; ``engine``
-    (SciPy, its version and the platform, for ``dinic_csgraph``) is
-    outside it.
+    (SciPy, its version, the operating system and the processor
+    architecture, for ``dinic_csgraph``) is outside it.
     """
 
     value: int
@@ -346,9 +347,9 @@ def max_flow(
     and changes no minimum cut.
 
     *Determinism.* ``value`` and ``source_side`` depend on the inputs
-    only; ``flow`` on SciPy's choice of a maximum flow among several,
-    deterministic for a given engine (SciPy, its version and the platform),
-    recorded in ``engine``, outside ``inputs``.
+    only; ``flow`` on SciPy's choice of a maximum flow among several, the
+    same with the same installation of SciPy, whose version, operating
+    system and processor architecture ``engine`` names, outside ``inputs``.
 
     The array view of the graph is built at the first call, and kept in
     the graph for the next ones.

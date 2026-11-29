@@ -54,7 +54,8 @@ class Provenance:
         covers every input of every derivation, not only those that fix a
         value.
     engine : str or None
-        The external engine of the method, its version and the platform,
+        The external engine of the method, its version, the operating
+        system and the processor architecture,
         taken from a result built on :class:`~protee.results.ResultCore`
         (:attr:`~protee.results.ResultCore.engine`); ``None`` for a method
         in pure Python, or a result that does not carry it.

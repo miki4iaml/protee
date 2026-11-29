@@ -118,8 +118,9 @@ class FlowRanges(ResultCore):
     ``lp_nonzeros``); and ``feasibility_augmentations`` and
     ``feasibility_phases`` of the feasibility check (Dinic) that comes
     first over the feasible flows, zero at the optimum. ``inputs`` covers
-    the problem; ``engine`` is that of the flow method (SciPy and its
-    version for a method backed by SciPy), outside it.
+    the problem; ``engine`` is that of the flow method (SciPy, its
+    version, the operating system and the processor architecture, for a
+    method backed by SciPy), outside it.
     """
 
     minimum: tuple[int, ...] | None = None
@@ -500,9 +501,10 @@ def _direction(
                 back = _path(graph, graph.heads[e], graph.tails[e], nodes, a, edges)
                 return (edges[e], *(edges[f] for f in back))
         if len(directions) >= len(nodes):
-            # All arcs go both ways and close an undirected cycle.
+            # All arcs go both ways and close an undirected cycle: as many
+            # arcs as nodes, or more, always hold one, so the loop returns.
             parent = {v: v for v in nodes}
-            for a in sorted(directions):
+            for a in sorted(directions):  # pragma: no branch
                 t, h = problem.graph.arc(a)
                 if _find(parent, t) == _find(parent, h):
                     forward = next(e for e in es if edges[e] == (a, 1))

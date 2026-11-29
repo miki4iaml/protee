@@ -13,15 +13,19 @@ it as well (``tests/test_conformity_flow.py``,
 from __future__ import annotations
 
 import re
-import sysconfig
 from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 import pytest
-import scipy
 from hypothesis import given, settings
-from oracles import check_certificate, networkx_oracle, problems, same_value
+from oracles import (
+    check_certificate,
+    networkx_oracle,
+    problems,
+    same_value,
+    scipy_engine,
+)
 from scipy.optimize import linprog
 from test_flow_methods import check_optimal
 
@@ -39,7 +43,7 @@ from protee.flow import _highs as highs_module
 from protee.flow.diagnostics import flow_ranges, unattainable_bounds
 from protee.graph import Digraph
 
-ENGINE = f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
+ENGINE = scipy_engine()
 TRIANGLE = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
 EXAMPLE = FlowProblem(TRIANGLE, upper=(2, 2, 1), cost=(1, 1, 3), supply=(3, 0, -3))
 ZERO = {"lp_solves": 0, "lp_rows": 0, "lp_columns": 0, "lp_nonzeros": 0}
@@ -189,6 +193,8 @@ def test_ints_among_float_costs_are_read_as_floats_up_to_2_53() -> None:
         )
         with pytest.raises(CsgraphDomainError, match=re.escape(message)):
             solve(beyond, method="highs")
+        with pytest.raises(CsgraphDomainError, match=re.escape(message)):
+            solve(beyond.with_cost(cost, "max"), method="highs")
         assert solve(beyond, method="network_simplex").optimal
 
 

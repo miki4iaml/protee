@@ -13,7 +13,6 @@ from __future__ import annotations
 import heapq
 import math
 import re
-import sysconfig
 from collections import deque
 from typing import Any
 
@@ -30,6 +29,7 @@ from oracles import (
     networkx_oracle,
     problems,
     same_value,
+    scipy_engine,
 )
 
 from protee import _csgraph
@@ -52,7 +52,7 @@ from protee.graph import Digraph
 METHOD = "successive_shortest_paths_csgraph"
 TRIANGLE = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
 EXAMPLE = FlowProblem(TRIANGLE, upper=(2, 2, 1), cost=(1, 1, 3), supply=(3, 0, -3))
-ENGINE = f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
+ENGINE = scipy_engine()
 # The largest absolute sum S of int costs with 3 S below 2**53.
 LARGEST = (2**53 - 1) // 3
 
@@ -355,6 +355,9 @@ def test_floats_and_ints_among_floats() -> None:
         with pytest.raises(_csgraph.CsgraphDomainError, match=re.escape(message)):
             solve(beyond, method=METHOD)
         assert solve(beyond, method="successive_shortest_paths").optimal
+        # Maximized, the refusal names the cost given, not its negation.
+        with pytest.raises(_csgraph.CsgraphDomainError, match=re.escape(message)):
+            solve(beyond.with_cost(cost, "max"), method=METHOD)
     # An int beyond the float range among floats: refused by the problem
     # itself, for every method.
     with pytest.raises(ValueError, match="an int beyond the float range"):

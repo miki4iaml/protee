@@ -27,8 +27,12 @@ from __future__ import annotations
 
 import math
 import operator
+import platform
+import sys
 import sysconfig
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
+from decimal import Decimal
+from numbers import Real
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -40,12 +44,48 @@ from scipy.sparse.csgraph import breadth_first_order, dijkstra, maximum_flow
 from protee._arrays import ArrayView
 from protee._fingerprint import freeze
 from protee._numbers import python_number
+from protee.paths import _finite
+
+#: The architecture of the interpreter on Windows, by its platform tag.
+_WINDOWS = {
+    "win-amd64": "amd64",
+    "win-arm64": "arm64",
+    "win-arm32": "arm",
+    "win32": "x86",
+}
+
+
+def process_platform(system: str, build: str, machine: Callable[[], str]) -> str:
+    """The operating system and the processor architecture of the process,
+    in lower case: ``"win32, amd64"``, ``"linux, x86_64"``, ``"darwin,
+    arm64"``.
+
+    Parameters
+    ----------
+    system : str
+        ``sys.platform``.
+    build : str
+        ``sysconfig.get_platform()``: on Windows, it names the architecture
+        the interpreter, hence the process, was compiled for, from
+        ``sys.version``.
+    machine : callable
+        ``platform.machine``, read elsewhere: from ``os.uname``, the
+        architecture the process runs (``x86_64`` under Rosetta). On
+        Windows it names the processor, not the process, and may read
+        environment variables: it is not called there.
+    """
+    arch = _WINDOWS.get(build, build) if system == "win32" else machine()
+    return f"{system}, {arch.lower()}"
+
 
 #: The engine of the methods backed by SciPy, recorded in their results:
-#: SciPy, its version, and the platform of the interpreter (that of its
-#: compiled code), for instance ``"scipy 1.18.1 (win-amd64)"``. Where
-#: HiGHS stops among several optima may depend on both.
-ENGINE = f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
+#: SciPy, its version, the operating system and the processor architecture
+#: of the process, for instance ``"scipy 1.18.1 (win32, amd64)"``; not the
+#: build of SciPy. No environment variable changes it.
+ENGINE = (
+    f"scipy {scipy.__version__} "
+    f"({process_platform(sys.platform, sysconfig.get_platform(), platform.machine)})"
+)
 
 #: Ints below it are floats exactly, and so are their sums below it.
 _EXACT = 2**53
@@ -201,33 +241,47 @@ def _int_sum_refusal(total: int) -> str | None:
 
 def _items_refusal(items: Sequence[Any], skip: Sequence[bool]) -> str | None:
     """:func:`dijkstra_refusal` of weights held as Python objects: ints,
-    one of them beyond 64 bits; ints and floats; or another item."""
+    one of them beyond 64 bits; ints and floats; or other numbers (a
+    fraction, a decimal, a ``longdouble``).
+
+    First the checks of ``dijkstra``, in its order, so that a refusal of
+    the domain, which points to it, only comes for weights it accepts:
+    every weight a real number, finite and non-negative, excluded or not;
+    the weights of the arcs not excluded, when one is not an int, summing
+    within the float range. Then the domain, decided over the arcs not
+    excluded only, the others being never read.
+    """
     for a, x in enumerate(items):
-        if not isinstance(x, int | float):
-            return (
-                f"{_DIJKSTRA}the weight of arc {a} is a {type(x).__name__}; use "
-                "dijkstra, exact on ints, fractions and decimals"
-            )
-    for a, x in enumerate(items):
-        if not (isinstance(x, int) or math.isfinite(x)):
+        real = isinstance(x, Real | Decimal)  # Any, as dijkstra reads it
+        if not real:
+            raise TypeError(f"the weight of arc {a} must be a real number, got {x!r}")
+        if not _finite(x, a):
             raise ValueError(f"the weight of arc {a} is not finite: {x}")
     for a, x in enumerate(items):
         if x < 0:
             raise ValueError(
                 f"the weight of arc {a} is negative ({x}): use bellman_ford"
             )
-    used = [x for x, barred in zip(items, skip, strict=True) if not barred]
-    if not any(isinstance(x, float) for x in items):
-        return _int_sum_refusal(sum(used))
-    # Read as floats: as dijkstra, the float sum of the weights used.
-    try:
-        bound = sum(float(x) for x in used)
-    except OverflowError:  # an int beyond the float range
-        raise _overflows() from None
-    if not math.isfinite(bound):
-        raise _overflows()
-    for a, (x, barred) in enumerate(zip(items, skip, strict=True)):
-        if not (barred or isinstance(x, float)) and x > _EXACT:
+    pairs = enumerate(zip(items, skip, strict=True))
+    used = [(a, x) for a, (x, barred) in pairs if not barred]
+    if not all(isinstance(x, int) for _, x in used):
+        # As dijkstra: the float sum of the weights used.
+        try:
+            bound = sum(abs(float(x)) for _, x in used)
+        except OverflowError:  # an int beyond the float range
+            raise _overflows() from None
+        if not math.isfinite(bound):
+            raise _overflows()
+    for a, x in used:
+        if not isinstance(x, int | float):
+            return (
+                f"{_DIJKSTRA}the weight of arc {a} is a {type(x).__name__}; use "
+                "dijkstra, exact on ints, fractions and decimals"
+            )
+    if not any(isinstance(x, float) for _, x in used):
+        return _int_sum_refusal(sum(x for _, x in used))
+    for a, x in used:
+        if not isinstance(x, float) and x > _EXACT:
             return (
                 f"{_DIJKSTRA}weights that hold a float are read as floats, and the "
                 f"int weight of arc {a}, {x}, is beyond 2**53, where floats do not "
@@ -240,14 +294,15 @@ def dijkstra_refusal(w: NDArray[Any], skip: NDArray[np.bool_]) -> str | None:
     """Why ``dijkstra_csgraph`` refuses the weights ``w``, or ``None`` when
     they are in its domain.
 
-    The domain: ints (booleans included) whose sum over the arcs not
-    excluded stays below ``2**53``, so that every sum SciPy computes along
-    a path is exact; or floats (``float64`` and narrower). Weights that
-    hold a float are read as floats: the int of an arc not excluded must
-    be at most ``2**53``, which a float holds. The excluded arcs, which
-    SciPy never reads, are left out of both rules. Refused: ints whose sum
+    The domain, decided over the arcs not excluded only, which SciPy reads:
+    ints (booleans included) whose sum stays below ``2**53``, so that every
+    sum SciPy computes along a path is exact; or floats (``float64`` and
+    narrower). Weights that hold a float are read as floats: each int must
+    be at most ``2**53``, which a float holds. Refused: ints whose sum
     reaches ``2**53``, an int beyond ``2**53`` among floats, a fraction, a
-    decimal, a ``longdouble``, any other number.
+    decimal, a ``longdouble``. The weight of an excluded arc, never read,
+    only needs what ``dijkstra`` needs: a real number, non-negative and
+    finite.
 
     Parameters
     ----------
@@ -259,9 +314,12 @@ def dijkstra_refusal(w: NDArray[Any], skip: NDArray[np.bool_]) -> str | None:
     Raises
     ------
     ValueError
-        For weights that ``dijkstra`` refuses as well: a weight not finite
-        or negative, or weights with a float whose absolute sum over the
-        arcs not excluded is beyond the float range.
+        For weights that ``dijkstra`` refuses as well, checked first: a
+        weight not finite or negative, or weights of the arcs not excluded,
+        one of them not an int, whose absolute sum is beyond the float
+        range.
+    TypeError
+        For a weight that is not a real number, as ``dijkstra``.
     """
     kind = w.dtype.kind
     if kind == "O":
@@ -296,18 +354,18 @@ def float_weights(
     ints (the distances are then ints).
 
     Without checks: weights in the domain of :func:`dijkstra_refusal`, so
-    that every weight of an arc not excluded is a float exactly. An
-    excluded arc, which SciPy never reads, is at 0 in an array of objects,
-    where it may hold an int beyond the float range.
+    that every weight of an arc not excluded is a float exactly. Whether
+    the weights are ints is decided over the arcs not excluded: an array
+    of floats whose arcs are all excluded gives ints, as ``dijkstra``. In
+    an array of objects, an excluded arc, which SciPy never reads, is at
+    0: it may hold a fraction, a decimal, or an int beyond the float range.
     """
     if w.dtype.kind != "O":
-        return w.astype(np.float64), w.dtype.kind != "f"
-    items = w.tolist()
-    values = (
-        0 if barred else x for x, barred in zip(items, skip.tolist(), strict=True)
-    )
-    found = np.fromiter(values, dtype=np.float64, count=len(items))
-    return found, not any(isinstance(x, float) for x in items)
+        return w.astype(np.float64), w.dtype.kind != "f" or bool(skip.all())
+    pairs = list(zip(w.tolist(), skip.tolist(), strict=True))
+    values = (0 if barred else x for x, barred in pairs)
+    found = np.fromiter(values, dtype=np.float64, count=len(pairs))
+    return found, not any(isinstance(x, float) for x, barred in pairs if not barred)
 
 
 def _rows(
@@ -344,21 +402,35 @@ def _check_minimal(
     view: ArrayView,
     w64: NDArray[np.float64],
     skip: NDArray[np.bool_],
+    roots: NDArray[np.int32],
     d: NDArray[np.float64],
     what: str = "arc",
 ) -> None:
-    """SciPy's distances ``d`` are minimal: no arc not skipped, from a node
-    at a finite distance, reaches its head below the distance of that head
-    (``inf`` for a node SciPy did not reach), in floats.
+    """SciPy's distances ``d`` from the ``roots`` are minimal: every root at
+    0, every distance non-negative (``inf`` for a node SciPy did not
+    reach), and no arc not skipped, from a node at a finite distance,
+    reaching its head below the distance of that head, in floats. By
+    induction along a shortest path, each distance is then at most the
+    least fixed point of ``d[v] = min(d[u] + w)``.
 
-    SciPy's distances are the least fixed point of ``d[v] = min(d[u] +
-    w)``, the sums rounded as here: a correct answer always passes.
+    SciPy's distances are that least fixed point, the sums rounded as
+    here: a correct answer always passes.
 
     Raises
     ------
     RuntimeError
-        If an arc reaches its head below its distance.
+        If a root is not at 0, a distance is negative or NaN, or an arc
+        reaches its head below its distance.
     """
+    if (r := _first(d[roots] != 0)) is not None:
+        s = int(roots[r])
+        raise RuntimeError(
+            f"SciPy's distances are not minimal: source {s} is at {d[s].item()}"
+        )
+    if (v := _first(~(d >= 0))) is not None:
+        raise RuntimeError(
+            f"SciPy's distances are not minimal: node {v} is at {d[v].item()}"
+        )
     du = d[view.tails]
     with np.errstate(over="ignore"):  # an arc skipped may overflow
         through = du + w64
@@ -435,9 +507,10 @@ def shortest_paths(
     it, so it has no cycle, even through cycles of weight zero.
 
     SciPy's distances are checked, in two steps that together prove them
-    the least fixed point: minimal (no arc reaches its head below its
-    distance, :func:`_check_minimal`), and each the length of a path (every
-    node at a finite distance has a tight path from a source).
+    the least fixed point: minimal (every source at 0, no distance
+    negative, no arc reaching its head below its distance,
+    :func:`_check_minimal`), and each the length of a path (every node at a
+    finite distance has a tight path from a source).
 
     Counters: ``csgraph_calls`` (2: the distances, then the depths),
     ``csr_arcs`` (the arcs given to SciPy, those not excluded),
@@ -457,7 +530,7 @@ def shortest_paths(
     ints = ints or m == 0
     roots = np.array(sorted(sources), dtype=np.int32)
     d = _distances(view, w64, skip, roots)
-    _check_minimal(view, w64, skip, d)
+    _check_minimal(view, w64, skip, roots, d)
     reached = np.isfinite(d)
     tight, pred = _canonical(view, w64, skip, roots, d)
     distance: list[int | float]
@@ -958,8 +1031,9 @@ def float_ints_refusal(
 
 
 def costs_refusal(cost: Sequence[int | float]) -> str | None:
-    """Why ``successive_shortest_paths_csgraph`` refuses the costs of the
-    minimization form, or ``None`` when they are in its domain.
+    """Why ``successive_shortest_paths_csgraph`` refuses the costs, as
+    given (the refusal names them; those of the minimization form have the
+    same absolute values), or ``None`` when they are in its domain.
 
     The domain: ints whose absolute sum ``S`` is below ``2**53 / 3``; or
     costs that hold a float, read as floats, every int among them at most
@@ -1136,7 +1210,7 @@ def successive_shortest_paths(
         np.less_equal(y, 0, out=skip[1::2])
         d = _distances(edges, w, skip, roots)
         counters["csgraph_calls"] += 1
-        _check_minimal(edges, w, skip, d, "edge")
+        _check_minimal(edges, w, skip, roots, d, "edge")
         found = np.flatnonzero((rest < 0) & np.isfinite(d))
         if not found.size:
             return None

@@ -930,10 +930,10 @@ def test_provenance_records_the_engine_and_reports_its_change() -> None:
         return provenance(inputs={}, requirements=reqs, values=values, result=result)
 
     backed = dijkstra_csgraph(g, [1, 2], 0)
-    elsewhere = dataclasses.replace(backed, engine="scipy 1.16.1 (linux-x86_64)")
+    elsewhere = dataclasses.replace(backed, engine="scipy 1.16.1 (linux, x86_64)")
     p, q = record(backed), record(elsewhere)
     assert p.engine == backed.engine is not None
-    assert q.engine == "scipy 1.16.1 (linux-x86_64)"
+    assert q.engine == "scipy 1.16.1 (linux, x86_64)"
     assert p.replays(q)
     assert p.differences(q) == ("engine", "result")
     assert p.differences(record(backed)) == ()

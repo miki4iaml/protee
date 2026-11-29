@@ -21,6 +21,7 @@ from typing import Any, Literal, NamedTuple, cast
 
 from protee._numbers import python_numbers
 from protee.flow._methods import Prepared, prepare
+from protee.flow._normal import check_float_bound
 from protee.flow._problem import FlowProblem, _integers
 from protee.flow._registry import ASSIGNMENT as METHODS
 from protee.graph import Digraph
@@ -106,8 +107,8 @@ class Assignment(ResultCore):
 
     ``inputs`` covers the cost matrix (as rows of Python numbers: a NumPy
     array and the lists of the same values share it) and the capacities;
-    ``engine`` (SciPy, its version and the platform, for
-    ``jonker_volgenant``) is outside it.
+    ``engine`` (SciPy, its version, the operating system and the processor
+    architecture, for ``jonker_volgenant``) is outside it.
     """
 
     target: tuple[int, ...] | None = None
@@ -247,6 +248,17 @@ def _same_pattern(prepared: _Matrix, cost: object) -> _Matrix:
     return _Matrix(tuple(rows), c, prepared.capacity, prepared.admitted, floats)
 
 
+def _network_simplex_bound(matrix: _Matrix) -> None:
+    """Refuse, as ``network_simplex`` refuses them, float costs too large
+    for its flow network: ``r + c + 1`` nodes, an arc per admitted pair and
+    one per column (:class:`_Network`), checked by
+    :func:`~protee.flow._normal.check_float_bound`."""
+    r, c = len(matrix.rows), matrix.width
+    pairs = sum(len(admitted) for admitted in matrix.admitted)
+    finite = [x for row in matrix.rows for x in row if x != math.inf]
+    check_float_bound(finite, r + c + 1, pairs + c)
+
+
 def jonker_volgenant_refusal(matrix: _Matrix) -> str | None:
     """Why ``jonker_volgenant`` refuses the costs of ``matrix``, or ``None``
     when they are in its domain.
@@ -262,7 +274,10 @@ def jonker_volgenant_refusal(matrix: _Matrix) -> str | None:
     ------
     ValueError
         For float costs such that ``2 (r + c') max|c|`` is beyond the float
-        range, where a float sum could overflow.
+        range, where a float sum could overflow; and, before an int beyond
+        ``2**53`` among floats is refused with a pointer to
+        ``network_simplex``, for float costs too large for that method, with
+        its own message.
     """
     r = len(matrix.rows)
     columns = sum(min(k, r) for k in matrix.capacity)
@@ -280,6 +295,9 @@ def jonker_volgenant_refusal(matrix: _Matrix) -> str | None:
         for i, row in enumerate(matrix.rows):
             for j, x in enumerate(row):
                 if isinstance(x, int) and abs(x) > _EXACT:
+                    # Never a pointer to network_simplex when it refuses
+                    # the same costs: its ValueError instead.
+                    _network_simplex_bound(matrix)
                     return (
                         "jonker_volgenant reads costs that hold a float as floats, "
                         f"and the int cost[{i}][{j}], {x}, is beyond 2**53 in "
@@ -773,10 +791,11 @@ def assignment(
     over, a column may stay empty, and the column minima bound nothing.
     The sums are exact, so ``gap = cost - bound`` is never negative.
 
-    **Determinism.** ``jonker_volgenant`` is deterministic for a given
-    engine (SciPy, its version and the platform), recorded in ``engine``,
-    outside ``inputs``. When several optima exist, its assignment, and the
-    dual values protee derives from it, may change with the engine; its
+    **Determinism.** ``jonker_volgenant`` gives the same result on the
+    same inputs with the same installation of SciPy; ``engine`` names its
+    version, the operating system and the processor architecture, outside
+    ``inputs``. When several optima exist, its assignment, and the dual
+    values protee derives from it, may change with SciPy; its
     status, its cost and its Hall set do not. The other methods are in
     pure Python.
 

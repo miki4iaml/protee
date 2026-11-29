@@ -13,7 +13,7 @@ from __future__ import annotations
 import itertools
 from collections import Counter, deque
 from collections.abc import Callable, Sequence
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 from assignment_cases import Matrix, check_hall_set, matrices
@@ -32,6 +32,7 @@ from oracles import (
     same_value,
 )
 
+from protee import paths
 from protee.flow import (
     Assignment,
     DisjointPaths,
@@ -60,7 +61,7 @@ from protee.flow.diagnostics import (
     unattainable_bounds,
 )
 from protee.graph import Digraph
-from protee.results import GuaranteeKind
+from protee.results import GuaranteeKind, MethodInfo, ResultCore
 
 INFOS = {(info.problem, info.name): info for info in methods()}
 MIN_COST = [info.name for info in methods("min_cost_flow")]
@@ -419,6 +420,61 @@ def test_feasibility_has_no_default_method() -> None:
         prepared = prepare(EXAMPLE, method=method)
         assert prepared.feasibility().method == counting
         assert prepared.feasibility() == check_feasibility(EXAMPLE, method=counting)
+
+
+def test_the_guarantee_of_a_method_backed_by_an_engine_states_its_domain() -> None:
+    # A method whose results carry an engine (found by running it, not by
+    # its name) states its domain in its guarantee: the bound it computes
+    # within, and what it refuses beyond (docs/scale.md).
+    g = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
+
+    def call(f: Callable[..., ResultCore], *args: Any, **kw: Any) -> Callable[[], Any]:
+        return lambda: f(*args, **kw)
+
+    runs: list[tuple[MethodInfo, Callable[[], ResultCore]]] = []
+    for info in methods("min_cost_flow"):
+        runs.append((info, call(solve, EXAMPLE, method=info.name)))
+    for info in methods("disjoint_paths"):
+        runs.append(
+            (
+                info,
+                call(
+                    disjoint_paths,
+                    g,
+                    [1, 1, 1],
+                    0,
+                    2,
+                    1,
+                    disjoint="arcs",
+                    method=info.name,
+                ),
+            )
+        )
+    for info in methods("max_flow"):
+        runs.append((info, call(max_flow, g, [1, 1, 1], 0, 2, method=info.name)))
+    for info in methods("feasibility"):
+        runs.append((info, call(check_feasibility, EXAMPLE, method=info.name)))
+    for info in methods("assignment"):
+        runs.append((info, call(assignment, [[1, 2]], method=info.name)))
+    for info in paths.methods():
+        if info.problem == "shortest_paths":
+            runs.append((info, call(getattr(paths, info.name), g, [1, 1, 1], 0)))
+    backed = set()
+    for info, run in runs:
+        statement = info.guarantee.statement
+        if run().engine is not None:
+            backed.add(info.name)
+            assert "2**" in statement, (info.problem, info.name, statement)
+            assert "refused" in statement, (info.problem, info.name, statement)
+        else:
+            assert "refused" not in statement, (info.problem, info.name)
+    assert backed == {
+        "successive_shortest_paths_csgraph",
+        "highs",
+        "dinic_csgraph",
+        "jonker_volgenant",
+        "dijkstra_csgraph",
+    }
 
 
 def test_the_engine_is_that_of_the_method_whatever_the_outcome() -> None:

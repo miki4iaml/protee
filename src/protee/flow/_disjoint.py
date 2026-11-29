@@ -66,8 +66,8 @@ class DisjointPaths(ResultCore):
     and ``max_flow_reached_nodes``), with ``dinic`` as its fallback beyond
     its domain (never reached with unit capacities). ``inputs`` covers the
     graph, the costs, the source, the target and ``k``; ``engine`` (SciPy,
-    its version and the platform, for a method backed by SciPy) is outside
-    it.
+    its version, the operating system and the processor architecture, for
+    a method backed by SciPy) is outside it.
     """
 
     paths: tuple[tuple[int, ...], ...] = ()
@@ -183,8 +183,9 @@ def disjoint_paths(
     inputs only, not on the engine (see :func:`~protee.flow.solve`); so do
     ``max_paths`` and the cut of an infeasible problem, which
     ``dinic_csgraph`` finds. Those of ``highs``, when several sets of paths
-    have the least cost, may change with the version of SciPy or the
-    platform, both named by ``engine``; their cost does not.
+    have the least cost, may change with the version of SciPy, its build,
+    the operating system or the processor architecture; their cost does
+    not.
     """
     if disjoint not in ("nodes", "arcs"):
         raise ValueError(f"disjoint must be 'nodes' or 'arcs', got {disjoint!r}")

@@ -335,12 +335,15 @@ class ResultCore:
     version : str
         Version of protee that produced the result.
     engine : str, optional
-        The external engine of a method backed by one, its version and the
-        platform (``"scipy 1.18.1 (win-amd64)"``); ``None`` for a method in
-        pure Python. Such a method is deterministic for a given engine. Its
-        status, its optimal value and its certificates of infeasibility and
-        unboundedness never depend on the engine; a solution among several
-        optima, and its dual values, may. Not part of :attr:`inputs`.
+        The external engine of a method backed by one, its version, the
+        operating system and the processor architecture of the process
+        (``"scipy 1.18.1 (win32, amd64)"``); ``None`` for a method in pure
+        Python. It does not name the build of the engine. Such a method
+        gives the same result on the same inputs with the same installation
+        of its engine. Its status, its optimal value and its certificates of
+        infeasibility and unboundedness never depend on the engine; a
+        solution among several optima, and its dual values, may. Not part
+        of :attr:`inputs`.
     bound : int or float, optional
         A bound on the optimal value, when the method computes one.
     gap : int or float, optional
@@ -398,8 +401,9 @@ class ResultCore:
 
         The same call on the same inputs gives the same result, counters
         included; for a method backed by an external engine, with the same
-        engine (:attr:`engine`, its version and the platform, which the
-        fingerprint leaves out). Two results with the same fingerprint and
+        installation of it (:attr:`engine` names its version, the operating
+        system and the processor architecture, and the fingerprint leaves
+        it out). Two results with the same fingerprint and
         the same version answer the same question on the same inputs: the
         same status and, for an exact method, the same optimal value. Their
         solution and counters may still differ after a warm start of a

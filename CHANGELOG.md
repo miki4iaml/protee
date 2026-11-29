@@ -16,7 +16,8 @@ and this project adheres to
   `linear_sum_assignment`, columns repeated by their capacity, its answer checked: each row
   once, no forbidden pair, no column beyond its capacity; its domain, stated in the
   registry: int costs with 2 (r + c') max|c| below 2**53, or floats, an int among them at
-  most 2**53 in absolute value; beyond, a `ValueError` points to `network_simplex`),
+  most 2**53 in absolute value; beyond, a `ValueError` points to `network_simplex`, or is
+  its own refusal when it refuses the same costs),
   `network_simplex` (protee's flow, exact on ints of any size, warm start for new costs) and
   `greedy` (a named rule, rows in order, with a lower bound and its gap). The
   exact methods return dual values; an infeasible problem returns a `HallSet`, rows whose
@@ -30,18 +31,20 @@ and this project adheres to
   kept. For life-cycle profiles: which weightings keep the same optimal profile.
 - `protee.paths.dijkstra_csgraph`: Dijkstra by SciPy (`scipy.sparse.csgraph`), named beside
   the pure-Python `dijkstra`, with the same parameters and result (`ShortestPaths`). Its
-  domain, stated in the registry: int weights whose sum over the arcs not excluded stays
-  below 2**53 (exact, int distances; ints are read one by one, never promoted to floats as
-  NumPy promotes `[1, 2**63 + 1]`), or weights that hold a float, read as floats, every int
-  of an arc not excluded at most 2**53 (the distances of `dijkstra` on the same floats); fractions,
-  decimals, larger sums and larger ints among floats are refused with a `ValueError` that
-  points to `dijkstra`. Every distance is final, even with a target. protee checks SciPy's
-  distances (no arc reaches its head below its distance, every node reached has a path of
-  tight arcs; otherwise a `RuntimeError`, never a wrong result) and rebuilds the shortest
-  path tree from them (tight arcs, breadth first, smallest arc index): the same whatever
-  the engine. Its counters (`csgraph_calls`, `csr_arcs`,
-  `reached_nodes`, `tight_arcs`) count protee's work around SciPy and do not compare with
-  those of `dijkstra`.
+  domain, stated in the registry and decided over the arcs not excluded, as `dijkstra`
+  decides it: int weights whose sum stays below 2**53 (exact, int distances; ints are read
+  one by one, never promoted to floats as NumPy promotes `[1, 2**63 + 1]`), or weights that
+  hold a float, read as floats, every int among them at most 2**53 (the distances of
+  `dijkstra` on the same floats). Fractions, decimals, larger sums and larger ints among
+  floats are refused with a `ValueError` that points to `dijkstra`, and only for weights
+  that `dijkstra` accepts (a weight that is no real number raises a `TypeError`, as from
+  `dijkstra`). Every distance is final, even with a target. protee checks SciPy's distances
+  (every source at 0, no arc reaches its head below its distance, every node reached has a
+  path of tight arcs; otherwise a `RuntimeError`, never a wrong result) and rebuilds the
+  shortest path tree from them (tight arcs, breadth first, smallest arc index): the same
+  whatever the engine. Its counters (`csgraph_calls`, `csr_arcs`, `reached_nodes`,
+  `tight_arcs`) count protee's work around SciPy and do not compare with those of
+  `dijkstra`.
 - `max_flow(method="dinic_csgraph")` and `check_feasibility(method="dinic_csgraph")`:
   Dinic's algorithm by SciPy (`scipy.sparse.csgraph.maximum_flow`), named beside the
   pure-Python `dinic`. SciPy sums the capacities of parallel arcs by pair of nodes; protee
@@ -91,14 +94,15 @@ and this project adheres to
   the registry: absolute bounds and supplies summing below 2**53, and so int costs, or
   float costs, an int among them at most 2**53 in absolute value; larger ones are refused
   with a `ValueError` that points to `network_simplex`. With several optima, the flow and
-  the potentials may change with the version of SciPy or the platform, both recorded in
-  `engine`. Counters `lp_solves`, `lp_rows`, `lp_columns`,
+  the potentials may change with the version of SciPy, its build, the operating system or
+  the processor architecture. Counters `lp_solves`, `lp_rows`, `lp_columns`,
   `lp_nonzeros`.
-- `ResultCore.engine`: the external engine of a method backed by one, with its version and
-  the platform (`"scipy 1.18.1 (win-amd64)"`); `None` for the methods in pure Python. Such a
-  method is deterministic for a given engine: its status, its optimal value and its
-  certificates of infeasibility and unboundedness never depend on the engine, a solution
-  among several optima and its dual values may. The engine is part of the result, not of
+- `ResultCore.engine`: the external engine of a method backed by one, with its version, the
+  operating system and the processor architecture of the process (`"scipy 1.18.1 (win32,
+  amd64)"`), not its build; `None` for the methods in pure Python. Such a method gives the
+  same result on the same inputs with the same installation of its engine: its status, its
+  optimal value and its certificates of infeasibility and unboundedness never depend on the
+  engine, a solution among several optima and its dual values may. The engine is part of the result, not of
   the fingerprint of its inputs.
 - `docs/scale.md`: the named methods for large networks, in pure Python and backed by SciPy
   side by side, with the domain, the guarantee and the determinism of each and when to

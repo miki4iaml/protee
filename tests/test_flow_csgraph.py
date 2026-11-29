@@ -9,7 +9,6 @@ check that turns an inconsistent answer of SciPy into an error."""
 from __future__ import annotations
 
 import re
-import sysconfig
 from collections import deque
 from collections.abc import Sequence
 from types import SimpleNamespace
@@ -22,7 +21,13 @@ import scipy
 import scipy.sparse.csgraph
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from oracles import check_certificate, free_path, networkx_oracle, problems
+from oracles import (
+    check_certificate,
+    free_path,
+    networkx_oracle,
+    problems,
+    scipy_engine,
+)
 from scipy.sparse import csr_array
 
 from protee import _csgraph
@@ -242,7 +247,7 @@ def test_feasibility_against_dinic(problem: FlowProblem) -> None:
     zero = problem.with_cost((0,) * problem.graph.m, "min")
     assert (networkx_oracle(zero)[0] == "optimal") == found.feasible
     assert set(found.counters) == COUNTERS
-    assert found.engine == f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
+    assert found.engine == scipy_engine()
 
 
 # --- written cases ------------------------------------------------------------
@@ -259,7 +264,7 @@ def test_parallel_arcs_share_the_flow_by_increasing_index() -> None:
         "node_pairs": 2,
         "reached_nodes": 2,
     }
-    assert found.engine == f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
+    assert found.engine == scipy_engine()
     # In the other order, the first arc takes what it can.
     again = max_flow(g, [4, 3, 5, 9], 0, 2, method="dinic_csgraph")
     assert again.flow == (4, 1, 5, 0)
@@ -475,11 +480,7 @@ def test_fingerprint_and_engine() -> None:
     p = FlowProblem(g, upper=(2, 2, 1), supply=(3, 0, -3))
     assert check_feasibility(p, method="dinic").engine is None
     feasible = check_feasibility(p, method="dinic_csgraph")
-    assert (
-        feasible.engine
-        == found.engine
-        == f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
-    )
+    assert feasible.engine == found.engine == scipy_engine()
     assert feasible.inputs != check_feasibility(p, method="dinic").inputs
 
 

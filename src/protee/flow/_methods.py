@@ -81,8 +81,9 @@ def _zero_counters(method: str) -> dict[str, int]:
 
 
 def engine(method: str) -> str | None:
-    """The external engine of the minimum cost flow ``method``, its version
-    and the platform: SciPy for a method backed by it, one that
+    """The external engine of the minimum cost flow ``method``, its version,
+    the operating system and the processor architecture: SciPy for a
+    method backed by it, one that
     ``dinic_csgraph`` supports (:data:`SUPPORT`); ``None`` for a method in
     pure Python."""
     if SUPPORT[method] != "dinic_csgraph":
@@ -349,7 +350,8 @@ class _PreparedSuccessiveShortestPathsCsgraph(Prepared):
                 normal.n, view.tails, view.heads, normal.cap, normal.supply
             )
         cost = signed_costs(problem)
-        refusal = _csgraph.costs_refusal(cost)
+        # The costs given, which the refusal names; the same absolute values.
+        refusal = _csgraph.costs_refusal(problem.cost)
         if refusal is not None:
             raise _csgraph.CsgraphDomainError(refusal)
         tolerance = tolerance_for(cost) * (normal.n + 2)
@@ -484,8 +486,9 @@ def solve(problem: FlowProblem, *, method: str, **options: object) -> FlowResult
 
     *Determinism.* SciPy's distances are unique, and the tree, the target
     and the flow pushed depend on them only: every field of the result but
-    ``engine`` is the same whatever the engine (the version of SciPy, the
-    platform). The flow may differ from that of
+    ``engine`` is the same whatever the engine (its version, its build,
+    the operating system, the processor architecture). The flow may differ
+    from that of
     ``successive_shortest_paths`` when several optima exist (the two break
     ties between targets and paths differently), never the optimal value.
 
@@ -515,10 +518,10 @@ def solve(problem: FlowProblem, *, method: str, **options: object) -> FlowResult
 
     *Determinism.* The status, the optimal value and the certificates
     depend on the inputs only. When several optima exist, the flow and the
-    potentials are those of the basis where HiGHS stops: deterministic for
-    a given engine, recorded in ``engine`` (outside ``inputs``), they may
-    change with the version of SciPy or with the platform, both of which
-    ``engine`` names.
+    potentials are those of the basis where HiGHS stops: the same with
+    the same installation of SciPy, they may change with its version, its
+    build, the operating system or the processor architecture (``engine``,
+    outside ``inputs``, names all but the build).
 
     Examples
     --------

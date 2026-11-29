@@ -8,8 +8,10 @@ search by levels in pure Python; every refusal of its domain."""
 from __future__ import annotations
 
 import math
+import os
 import re
-import sysconfig
+import subprocess
+import sys
 from collections.abc import Collection, Sequence
 from decimal import Decimal
 from fractions import Fraction
@@ -21,7 +23,7 @@ import scipy
 import scipy.sparse.csgraph
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from oracles import graphs
+from oracles import graphs, scipy_engine
 
 from protee import _csgraph
 from protee.graph import Digraph
@@ -124,8 +126,9 @@ def test_distances_of_dijkstra_and_the_canonical_tree(
     found = dijkstra_csgraph(g, w, sources, excluded=excluded)
     assert found.status is Status.OPTIMAL
     assert found.sources == tuple(dict.fromkeys(sources))
-    ints = all(isinstance(x, int) for x in w)
-    # SciPy reads a list that mixes ints and floats as floats.
+    # Decided over the arcs not excluded, as dijkstra: SciPy reads a list
+    # whose weights used mix ints and floats as floats.
+    ints = all(isinstance(x, int) for a, x in enumerate(w) if a not in excluded)
     read = w if ints else [float(x) for x in w]
     expected = dijkstra(g, read, sources, excluded=excluded).distance
     assert same_bits(found.distance, expected)
@@ -215,7 +218,7 @@ def test_several_sources_target_counters_and_unreached_nodes() -> None:
         "reached_nodes": 4,
         "tight_arcs": 2,
     }
-    assert found.engine == f"scipy {scipy.__version__} ({sysconfig.get_platform()})"
+    assert found.engine == scipy_engine()
     # The target takes part in the inputs, not in the distances, all final.
     assert found.distance == dijkstra_csgraph(g, [5, 1, 1], [0, 2]).distance
     assert found.inputs != dijkstra_csgraph(g, [5, 1, 1], [2, 0]).inputs
@@ -268,6 +271,43 @@ def test_numpy_and_mixed_weights(
     # The fingerprint is that of the list of the same values.
     as_list = weight.tolist() if isinstance(weight, np.ndarray) else list(weight)
     assert found.inputs == dijkstra_csgraph(g, as_list, 0).inputs
+
+
+def test_the_engine_names_the_system_and_the_architecture_of_the_process() -> None:
+    assert _csgraph.ENGINE == scipy_engine()
+
+    def processor() -> str:
+        raise AssertionError("never read on Windows: it names the processor")
+
+    for build, arch in (
+        ("win-amd64", "amd64"),
+        ("win-arm64", "arm64"),
+        ("win-arm32", "arm"),
+        ("win32", "x86"),
+    ):
+        assert _csgraph.process_platform("win32", build, processor) == f"win32, {arch}"
+    # Elsewhere, the architecture the process runs, whatever the build
+    # (a universal2 interpreter, an arm64 or x86_64 process).
+    for machine in ("x86_64", "arm64", "AARCH64"):
+        found = _csgraph.process_platform(
+            "darwin", "macosx-10.13-universal2", machine.__str__
+        )
+        assert found == f"darwin, {machine.lower()}"
+    # No environment variable changes it.
+    env = {
+        **os.environ,
+        "_PYTHON_HOST_PLATFORM": "other-platform",
+        "PROCESSOR_ARCHITECTURE": "ARM64",
+        "PROCESSOR_ARCHITEW6432": "ARM64",
+    }
+    printed = subprocess.run(
+        [sys.executable, "-c", "from protee import _csgraph; print(_csgraph.ENGINE)"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert printed == _csgraph.ENGINE
 
 
 def test_numpy_sources_and_untouched_weights() -> None:
@@ -346,8 +386,6 @@ DOMAIN = "dijkstra_csgraph computes in floats: "
         ([Fraction(1, 2), 1], "the weight of arc 0 is a Fraction; use dijkstra, exact"),
         ([1, Decimal("0.5")], "the weight of arc 1 is a Decimal; use dijkstra"),
         (np.array([1.0, 2.0], dtype=np.longdouble), "arc 0 is a longdouble;"),
-        (np.array([1 + 0j, 2]), "arc 0 is a complex128;"),
-        (np.array(["1", "2"]), "arc 0 is a str_;"),
         (
             [1, 2**70],
             f"sum to {2**70 + 1}, at least 2**53; use dijkstra, exact on ints",
@@ -377,8 +415,6 @@ DOMAIN = "dijkstra_csgraph computes in floats: "
         "fraction",
         "decimal",
         "longdouble",
-        "complex",
-        "str",
         "int-beyond-64-bits",
         "int-in-the-uint64-band",
         "ints-to-2**64",
@@ -398,9 +434,8 @@ def test_outside_the_domain(weight: Any, message: str) -> None:
         dijkstra_csgraph(g, weight, 0)
     assert str(e.value).startswith(DOMAIN)
     assert isinstance(e.value, ValueError)
-    # dijkstra, exact, computes them (but the strings and complex numbers).
-    if not isinstance(weight, np.ndarray) or weight.dtype.kind in "iufO":
-        dijkstra(g, weight, 0)
+    # dijkstra, exact, computes them.
+    dijkstra(g, weight, 0)
 
 
 def test_weights_that_hold_a_float_are_read_as_floats() -> None:
@@ -442,7 +477,90 @@ def test_weights_that_hold_a_float_are_read_as_floats() -> None:
     with pytest.raises(
         _csgraph.CsgraphDomainError, match=f"the int weight of arc 2, {2**60},"
     ):
-        dijkstra_csgraph(g, weight, 0, excluded={0})
+        dijkstra_csgraph(g, weight, 0, excluded={1})
+
+
+@pytest.mark.parametrize(
+    "barred",
+    [0.5, Fraction(1, 2), Decimal("0.5"), np.longdouble(0.5), 10**400, 2**60],
+    ids=["float", "fraction", "decimal", "longdouble", "10**400", "2**60"],
+)
+def test_an_excluded_arc_is_never_read(barred: Any) -> None:
+    # Everything about the weights is decided over the arcs not excluded,
+    # as dijkstra decides it: the type, whether they hold a float, the
+    # sums. On 0 -> 1 -> 2 -> 3 and 0 -> 3 excluded, the ints used stay
+    # ints, exact, whatever the excluded weight.
+    g = Digraph.from_arcs(4, [(0, 1), (1, 2), (2, 3), (0, 3)])
+    for used in ([1, 2, 3], [2**52, 1, 2]):
+        weight = [*used, barred]
+        found = dijkstra_csgraph(g, weight, 0, excluded={3})
+        reference = dijkstra(g, weight, 0, excluded={3})
+        assert found.distance == reference.distance
+        assert [type(d) for d in found.distance] == [int] * 4
+    # Ints used that sum to 2**53 or more are refused, never rounded, even
+    # with a float on the excluded arc; dijkstra computes them exactly.
+    weight = [2**53, 1, 1, barred]
+    with pytest.raises(_csgraph.CsgraphDomainError, match=f"sum to {2**53 + 2},"):
+        dijkstra_csgraph(g, weight, 0, excluded={3})
+    assert dijkstra(g, weight, 0, excluded={3}).distance[3] == 2**53 + 2
+    # Floats used: the distances of dijkstra on the same floats.
+    weight = [0.5, 1, 2, barred]
+    found = dijkstra_csgraph(g, weight, 0, excluded={3})
+    assert found.distance == (0.0, 0.5, 1.5, 3.5)
+    assert same_bits(found.distance, dijkstra(g, weight, 0, excluded={3}).distance)
+
+
+@pytest.mark.parametrize(
+    ("weight", "message"),
+    [
+        (
+            [Fraction(1, 2), -1],
+            "the weight of arc 1 is negative (-1): use bellman_ford",
+        ),
+        (
+            [Decimal("0.5"), -1],
+            "the weight of arc 1 is negative (-1): use bellman_ford",
+        ),
+        ([np.longdouble(0.5), -1], "the weight of arc 1 is negative (-1)"),
+        ([Fraction(1, 2), math.nan], "the weight of arc 1 is not finite: nan"),
+        ([Decimal("Infinity"), 1], "the weight of arc 0 is not finite: Infinity"),
+        ([Fraction(10**400), 1], "the weight of arc 0 is beyond the float range"),
+        ([Fraction(1, 2), 10**400], "the absolute weights sum beyond the float range"),
+    ],
+    ids=[
+        "fraction-negative",
+        "decimal-negative",
+        "longdouble-negative",
+        "fraction-nan",
+        "decimal-infinity",
+        "fraction-beyond-floats",
+        "sum-beyond-floats",
+    ],
+)
+def test_what_dijkstra_refuses_is_refused_first(weight: Any, message: str) -> None:
+    # A refusal of the domain points to dijkstra: it comes only for weights
+    # that dijkstra accepts. Those it refuses raise its own ValueError.
+    g = Digraph.from_arcs(3, [(0, 1), (1, 2)])
+    with pytest.raises(ValueError, match=re.escape(message)) as e:
+        dijkstra_csgraph(g, weight, 0)
+    assert not isinstance(e.value, _csgraph.CsgraphDomainError)
+    with pytest.raises(ValueError, match=re.escape(message)):
+        dijkstra(g, weight, 0)
+
+
+@pytest.mark.parametrize(
+    "weight",
+    [np.array([1 + 0j, 2]), np.array(["1", "2"]), [1, "2"], [1, None], [1, [2]]],
+    ids=["complex", "numpy-str", "str", "none", "list"],
+)
+def test_a_weight_that_is_no_real_number_raises_a_type_error(weight: Any) -> None:
+    # Not a number dijkstra computes on: a TypeError, as from dijkstra for
+    # the strings and None, never a refusal that points to it.
+    g = Digraph.from_arcs(3, [(0, 1), (1, 2)])
+    with pytest.raises(TypeError, match="must be a real number, got"):
+        dijkstra_csgraph(g, weight, 0)
+    with pytest.raises(TypeError, match="must be a real number, got"):
+        dijkstra_csgraph(g, weight, 0, excluded={0, 1})
 
 
 def test_ints_are_never_promoted_to_floats() -> None:
@@ -586,6 +704,41 @@ def test_a_reachable_node_at_infinity_is_reported(
         RuntimeError, match=re.escape("node 2 is at inf, but arc 1 reaches it at 2.0")
     ):
         dijkstra_csgraph(g, [1, 1], 0)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: d + 7.0, "source 0 is at 7.0"),
+        (lambda d: np.full_like(d, math.inf), "source 0 is at inf"),
+        (lambda d: np.where(d == 2.0, -1.0, d), "node 2 is at -1.0"),
+        (lambda d: np.where(d == 2.0, math.nan, d), "node 2 is at nan"),
+    ],
+    ids=["shifted", "source-at-infinity", "negative", "nan"],
+)
+def test_distances_that_leave_their_source_are_reported(
+    monkeypatch: pytest.MonkeyPatch, change: Any, message: str
+) -> None:
+    # Shifted by a constant, every arc keeps its tight paths and none
+    # reaches its head below its distance; the source left at inf has no
+    # arc from a finite distance. Only the sources at 0 and the distances
+    # non-negative close the proof.
+    stub_distances(monkeypatch, change)
+    g = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
+    with pytest.raises(
+        RuntimeError, match=re.escape(f"SciPy's distances are not minimal: {message}")
+    ):
+        dijkstra_csgraph(g, [1, 1, 5], 0)
+    # Of two sources, the second shifted with its component.
+    two = Digraph.from_arcs(4, [(0, 1), (2, 3)])
+
+    def second(d: Any) -> Any:
+        d[2:] += 3.0
+        return d
+
+    stub_distances(monkeypatch, second)
+    with pytest.raises(RuntimeError, match="source 2 is at 3.0"):
+        dijkstra_csgraph(two, [1, 1], [0, 2])
 
 
 def test_an_engine_that_drops_zero_weights_is_reported(
