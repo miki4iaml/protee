@@ -16,14 +16,16 @@ import sys
 import threading
 from array import array
 from collections import deque
+from collections.abc import Callable, Sequence
 from decimal import Decimal
 from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pytest
 
 import protee
-from protee import _fingerprint, flow, paths, results, routes
+from protee import _fingerprint, _numbers, flow, paths, results, routes
 from protee._frozen import FrozenMap
 from protee.graph import Digraph
 from protee.results import (
@@ -394,3 +396,134 @@ def test_inputs_without_canonical_form_name_their_type() -> None:
         with pytest.raises(TypeError, match=f"for {name}: .* lists and tuples") as e:
             _fingerprint.fingerprint(sequence)
         assert "sequences" not in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        np.array([1, 2, 5], dtype=np.int8),
+        np.array([1, 2, 5], dtype=">i4"),  # big-endian
+        np.array([1, 2, 5], dtype=np.uint64),
+        np.array([2**64 - 1, 3], dtype=np.uint64),  # beyond 64 signed bits
+        np.array([0.5, 1.25], dtype=np.float16),
+        np.array([0.1, 2.5], dtype=np.float32),
+        np.array([0.5, -0.0, np.inf], dtype=">f8"),
+        np.arange(6.0)[::2],  # not contiguous
+        np.array([True, False]),
+        np.array(["a", "bc"]),
+        np.array([1.5, "x", None], dtype=object),
+        np.array(["2020-01-01", "NaT"], dtype="datetime64[D]"),
+        np.array([5, 6], dtype="timedelta64[s]"),
+        np.array([], dtype=np.float64),
+    ],
+    ids=lambda values: f"{values.dtype}-{values.size}-{values.strides[0]}",
+)
+def test_one_dimensional_arrays_fingerprint_like_the_list_of_their_values(
+    values: np.ndarray,
+) -> None:
+    # DE13: the fingerprint depends on the values, not on the container,
+    # its dtype or its byte order; NumPy's numbers count as Python's.
+    fp = _fingerprint.fingerprint
+    assert fp(values) == fp(list(values)) == fp(tuple(values))
+    if values.dtype.kind in "biufU":
+        assert fp(values) == fp(values.tolist())
+
+
+def test_arrays_are_hashed_from_their_bytes() -> None:
+    # The values of an array of numbers are never listed one by one.
+    class Unlisted(np.ndarray):
+        def tolist(self) -> list[object]:  # type: ignore[override]
+            raise AssertionError("listed")
+
+    for values in (np.arange(5), np.linspace(0, 1, 5)):
+        unlisted = values.view(Unlisted)
+        assert _fingerprint.fingerprint(unlisted) == _fingerprint.fingerprint(
+            values.tolist()
+        )
+    # Booleans are not ints, ints are not floats.
+    fp = _fingerprint.fingerprint
+    assert fp(np.array([True, False])) != fp(np.array([1, 0]))
+    assert fp(np.arange(3)) != fp(np.arange(3.0))
+
+
+def test_arrays_of_more_dimensions_keep_their_shape() -> None:
+    canonical = _fingerprint._canonical
+    fp = _fingerprint.fingerprint
+    grid = np.arange(6).reshape(2, 3)
+    assert canonical(grid) == {"shape": [2, 3], "values": canonical(list(range(6)))}
+    assert len({fp(grid), fp(grid.reshape(3, 2)), fp(grid.ravel())}) == 3
+    # The values in C order, whatever the dtype or the memory layout.
+    assert fp(grid) == fp(grid.astype(np.int8)) == fp(np.asfortranarray(grid))
+    assert canonical(np.array(3)) == {"shape": [], "values": canonical([3])}
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        np.array([1j]),
+        np.array([1.0], dtype=np.longdouble),
+        np.array([b"a"]),
+        np.zeros(2, dtype=[("a", "i4")]),
+    ],
+    ids=lambda values: values.dtype.type.__name__,
+)
+def test_arrays_without_canonical_form_are_refused(values: np.ndarray) -> None:
+    # As their items are: no Python value holds them (longdouble on every
+    # machine, even where it has the 8 bytes of a float).
+    name = values.dtype.type.__name__
+    with pytest.raises(TypeError, match=f"NumPy array of numpy.{name}: supported"):
+        _fingerprint.fingerprint(values)
+    with pytest.raises(TypeError, match="no canonical form"):
+        _fingerprint.fingerprint(list(values))
+
+
+def test_python_numbers_replace_numpy_numbers_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The entry of the methods: NumPy booleans, integers and floats become
+    # the Python values of the same values, exactly; nothing else changes.
+    # Typed for any object: the conversion changes the type of a NumPy number.
+    number: Callable[[object], object] = _numbers.python_number
+    numbers: Callable[[Any], Sequence[object]] = _numbers.python_numbers
+    assert number(np.bool_(True)) is True
+    assert type(number(np.uint8(3))) is int
+    assert number(np.int64(2**62)) == 2**62
+    tenth = number(np.float32(0.1))
+    assert type(tenth) is float
+    assert tenth == float(np.float32(0.1))
+    kept = (
+        np.longdouble(1),
+        np.timedelta64(5, "s"),
+        np.datetime64("2020-01-01"),
+        np.complex64(1j),
+        "a",
+        Fraction(1, 2),
+    )
+    for x in kept:
+        assert number(x) is x
+    # Sequences: a copy only when a NumPy number is in it.
+    ints = [1, 2]
+    assert numbers(ints) is ints
+    assert numbers((np.int64(1), 2.5)) == [1, 2.5]
+    grid = numbers(np.array([[1, 2], [3, 4]], dtype=np.int16))
+    assert grid == [[1, 2], [3, 4]]
+    assert type(grid[0][0]) is int
+    # Other arrays, item by item: a longdouble or a duration is kept.
+    durations = np.array([5], dtype="timedelta64[s]")
+    assert numbers(durations) == [durations[0]]
+    assert type(numbers(np.array([1.0], dtype=np.longdouble))[0]) is np.longdouble
+    objects = numbers(np.array([np.int64(1), Fraction(1, 2)], dtype=object))
+    assert objects == [1, Fraction(1, 2)]
+    assert type(objects[0]) is int
+    # Weight vectors: rows that are arrays, or that hold NumPy numbers.
+    rows: list[Any] = [np.array([1, 2]), (np.float32(0.5), 3)]
+    vectors = _numbers.python_vectors(rows)
+    assert vectors == ((1, 2), (0.5, 3))
+    assert [type(x) for w in vectors for x in w] == [int, int, float, int]
+    plain = [(1, 2.5)]
+    assert _numbers.python_vectors(plain) == ((1, 2.5),)
+    # Without NumPy, no NumPy number can exist: everything is kept.
+    monkeypatch.delitem(sys.modules, "numpy")
+    assert numbers(ints) is ints
+    assert number(tenth) is tenth
+    assert _numbers.python_vectors(plain) == ((1, 2.5),)

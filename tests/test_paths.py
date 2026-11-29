@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from fractions import Fraction
 
 import networkx as nx
+import numpy as np
 import pytest
 from constraints_cases import simple_paths
 from hypothesis import given
@@ -264,3 +265,51 @@ def test_bellman_ford_sources_can_go_below_zero() -> None:
         assert r.status is Status.OPTIMAL
         assert (r.sources, r.distance, r.predecessor) == ((0, 1), (0, -1), (-1, 0))
         assert (r.path(0), r.path(1)) == ((), (0,))
+
+
+def test_numpy_weights_sum_like_python_numbers() -> None:
+    # NumPy integers beyond 2**63 wrapped around in the kernels (2**62 +
+    # 2**62 gave -2**63): they are read as Python ints, which sum exactly.
+    line = Digraph.from_arcs(3, [(0, 1), (1, 2)])
+    big = np.array([2**62, 2**62], dtype=np.int64)
+    ints = [2**62, 2**62]
+    for run in (dijkstra, bellman_ford):
+        found = run(line, big, 0)  # type: ignore[arg-type]
+        assert found.distance == (0, 2**62, 2**63)
+        assert all(type(d) is int for d in found.distance)
+        assert found.inputs == run(line, ints, 0).inputs
+    # Ints of any width, alone in a list or in an array of two dimensions.
+    mixed = [np.int64(2**62), np.uint64(2**62)]
+    assert dijkstra(line, mixed, 0).distance[2] == 2**63  # type: ignore[arg-type]
+    vectors = np.array([[0, 2**62], [1, 2**62]], dtype=np.int64)
+    tree = lexicographic_dijkstra(line, vectors, 0)  # type: ignore[arg-type]
+    assert tree.distance[2] == (1, 2**63)
+    assert tree.inputs == lexicographic_dijkstra(line, vectors.tolist(), 0).inputs
+    # A float32 counts as the Python float of the same value, exactly.
+    tenths = np.array([0.1, 0.1], dtype=np.float32)
+    found = dijkstra(line, tenths, 0)  # type: ignore[arg-type]
+    assert found.distance[2] == float(tenths[0]) + float(tenths[1])
+    assert type(found.distance[2]) is float
+    cycle = Digraph.from_arcs(2, [(0, 1), (1, 0)])
+    negative = bellman_ford(cycle, np.array([-1, -(2**63)], dtype=np.int64), 0)  # type: ignore[arg-type]
+    assert negative.certificate == NegativeCycle((0, 1), -1 - 2**63)
+
+
+def test_numpy_integer_sources() -> None:
+    # A NumPy integer is one source, not an iterable; the sources are
+    # Python ints, and the fingerprint is that of the same ints.
+    g = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
+    w = [1, 1, 5]
+    one = dijkstra(g, w, np.int64(0))  # type: ignore[arg-type]
+    assert one.sources == (0,)
+    assert type(one.sources[0]) is int
+    assert one.inputs == dijkstra(g, w, 0).inputs
+    several = bellman_ford(g, w, np.array([2, 0, 2]))
+    assert several.sources == (2, 0)
+    assert all(type(s) is int for s in several.sources)
+    pairs = [(x,) for x in w]
+    assert lexicographic_dijkstra(g, pairs, np.int32(1)).sources == (1,)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        dijkstra(g, w, 0.0)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        dijkstra(g, w, [0.0])  # type: ignore[list-item]

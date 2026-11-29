@@ -13,12 +13,14 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from types import MappingProxyType
+from typing import NamedTuple
 
 from protee.flow._augmenting import cycle_canceling, successive_shortest_paths
 from protee.flow._feasibility import Feasibility, check_feasibility
 from protee.flow._normal import (
     Normal,
     UnboundedCheck,
+    check_float_costs,
     normalize,
     signed_costs,
     tolerance_for,
@@ -71,6 +73,20 @@ def _unsolved(
     )
 
 
+class _Outcome(NamedTuple):
+    """What one solve of a :class:`Prepared` found, before any result is
+    built: the kernel of :meth:`Prepared.solve`, for the callers that solve
+    many times and need neither the objective nor a result (the flow
+    ranges)."""
+
+    problem: FlowProblem
+    status: Status
+    flow: tuple[int, ...] | None
+    potentials: list[Number] | None
+    certificate: Certificate | None
+    counters: dict[str, int]
+
+
 class Prepared(ABC):
     """A flow problem prepared for one method, to be solved for many costs.
 
@@ -90,6 +106,7 @@ class Prepared(ABC):
         method: MethodInfo,
         parameters: Mapping[str, object] | None = None,
     ) -> None:
+        check_float_costs(problem)
         self.problem = problem
         self.method = method
         self.parameters: Mapping[str, object] = MappingProxyType(dict(parameters or {}))
@@ -120,33 +137,51 @@ class Prepared(ABC):
             ``counters`` count the work of this call only, under the names
             of the method, whatever the outcome: at zero when the problem
             is found unbounded, or infeasible, before the method runs.
+
+        Raises
+        ------
+        ValueError
+            If the costs are refused (see
+            :meth:`~protee.flow.FlowProblem.with_cost`), or hold a float
+            and ``16 (n + 1) (m + n)`` times the largest absolute cost is
+            beyond the float range, where a float sum of the method could
+            overflow (int costs are exact, whatever their size); or if the
+            optimal objective, with float costs, is beyond the float range.
         """
-        problem = (
-            self.problem
-            if cost is None and sense is None
-            else self.problem.with_cost(
-                self.problem.cost if cost is None else cost, sense
-            )
+        found = self._solve(cost, sense)
+        return self._result(
+            found.problem,
+            found.status,
+            found.flow,
+            found.potentials,
+            found.certificate,
+            found.counters,
         )
+
+    def _solve(
+        self, cost: Sequence[Number] | None = None, sense: Sense | None = None
+    ) -> _Outcome:
+        """The kernel of :meth:`solve`: the same work, the same flow,
+        potentials and counters, without the objective nor a result."""
+        problem = self.problem
+        if cost is not None or sense is not None:
+            problem = problem.with_cost(problem.cost if cost is None else cost, sense)
+            check_float_costs(problem)
         counters = _zero_counters(self.method.name)
         cycle = self._unbounded.cycle(signed_costs(problem))
         if cycle is not None:
             feasibility = self.feasibility()
             if feasibility.feasible:
-                return self._result(
-                    problem, Status.UNBOUNDED, None, None, cycle, counters
-                )
-            return self._result(
-                problem, Status.INFEASIBLE, None, None, feasibility.cut, counters
-            )
+                return _Outcome(problem, Status.UNBOUNDED, None, None, cycle, counters)
+            cut = feasibility.cut
+            return _Outcome(problem, Status.INFEASIBLE, None, None, cut, counters)
         found = self._run(problem, counters)
         if found is None:
             cut = self.feasibility().cut
-            return self._result(problem, Status.INFEASIBLE, None, None, cut, counters)
+            return _Outcome(problem, Status.INFEASIBLE, None, None, cut, counters)
         y, potentials = found
-        return self._result(
-            problem, Status.OPTIMAL, self._normal.flow(y), potentials, None, counters
-        )
+        flow = self._normal.flow(y)
+        return _Outcome(problem, Status.OPTIMAL, flow, potentials, None, counters)
 
     @abstractmethod
     def _run(
@@ -251,7 +286,10 @@ def prepare(problem: FlowProblem, *, method: str, **options: object) -> Prepared
     Raises
     ------
     ValueError
-        If the method is unknown.
+        If the method is unknown, or if the costs hold a float and
+        ``16 (n + 1) (m + n)`` times the largest absolute cost is beyond
+        the float range: a float sum of the method could overflow, and
+        hide an improving cycle (int costs are exact, whatever their size).
     TypeError
         If an option does not belong to the method.
     """
@@ -284,6 +322,12 @@ def solve(problem: FlowProblem, *, method: str, **options: object) -> FlowResult
         Optimal flow and potentials, or the certificate of infeasibility
         (a violated cut) or of unboundedness (an improving cycle of arcs
         without upper bound).
+
+    Raises
+    ------
+    ValueError
+        As :func:`prepare`; or if, with float costs, the optimal objective
+        is beyond the float range.
 
     Examples
     --------

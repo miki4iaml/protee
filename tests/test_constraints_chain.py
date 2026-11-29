@@ -19,6 +19,7 @@ import math
 import pickle
 import random
 import re
+import sys
 from collections.abc import Mapping
 
 import numpy as np
@@ -631,6 +632,42 @@ def test_flow_objective_is_checked_exactly_on_int_costs() -> None:
     assert check(rounded, (0, 0, 0)) == (S.NOT_APPLIED, cycle)
 
 
+def test_flow_objective_refuses_float_costs_that_would_hide_a_cycle() -> None:
+    # A ring of 100 arcs at -1e306, without upper bounds: the empty flow
+    # is not optimal. Bellman-Ford's distances reached -inf after two
+    # passes, where -inf + w < -inf no longer holds: the improving cycle
+    # was hidden, and the objective declared applied. Such costs are
+    # refused, by the rule of the flow methods.
+    reqs = RequirementSet((OBJECTIVE,), (Parameter("route_criterion"),), (PLANNER,))
+    length = Value("length", PLANNER_SRC, Origin.STATEMENT)
+    values = resolve_values(
+        [ValueSet("planner", "1", {"route_criterion": length})], reqs
+    )
+
+    def check(problem: FlowProblem) -> tuple[object, str]:
+        m = problem.graph.m
+        data = ArcData(m, ())
+        found = verify_flow((0,) * m, reqs, problem, data, values, criterion="length")
+        return found["OBJ"].status, found["OBJ"].reason
+
+    ring = Digraph.from_arcs(100, [(v, (v + 1) % 100) for v in range(100)])
+    limit = r"16 \(n \+ 1\) \(m \+ n\) times the largest absolute cost"
+    with pytest.raises(ValueError, match=limit):
+        check(FlowProblem(ring, cost=(-1e306,) * 100))
+    # Int costs of the same size are exact: the cycle is found.
+    status, reason = check(FlowProblem(ring, cost=(-(10**306),) * 100))
+    assert status is S.NOT_APPLIED
+    assert reason == "an improving cycle of 100 arcs exists (cost -1e+308)"
+    # Just within the limit, the float sums are safe: the cycle is found.
+    square = Digraph.from_arcs(4, [(v, (v + 1) % 4) for v in range(4)])
+    largest = sys.float_info.max / (16 * 5 * 8)
+    status, reason = check(FlowProblem(square, cost=(-0.99 * largest,) * 4))
+    assert status is S.NOT_APPLIED
+    assert reason.startswith("an improving cycle of 4 arcs exists")
+    with pytest.raises(ValueError, match=limit):
+        check(FlowProblem(square, cost=(-1.01 * largest,) * 4))
+
+
 TOML = """
 format = "protee-rulebook-values/0"
 notice = "test"
@@ -754,9 +791,13 @@ def test_fingerprint_is_canonical_and_sensitive() -> None:
         None,
     )
     assert fingerprint(Shade.DARK) == fingerprint(2)
-    assert fingerprint(np.arange(3, dtype=np.int8)) != fingerprint(
+    # An array counts by its values, not by its dtype (DE13): ints of any
+    # width are the same ints, but not the floats of the same values.
+    assert fingerprint(np.arange(3, dtype=np.int8)) == fingerprint(
         np.arange(3, dtype=np.int16)
     )
+    assert fingerprint(np.arange(3)) == fingerprint([0, 1, 2])
+    assert fingerprint(np.arange(3)) != fingerprint(np.arange(3.0))
     with pytest.raises(TypeError, match="no canonical form"):
         fingerprint(object())
 

@@ -26,12 +26,14 @@ from __future__ import annotations
 
 import heapq
 import math
+import operator
 import sys
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import NamedTuple
 
+from protee._numbers import python_numbers, python_vectors
 from protee.graph import Digraph
 from protee.results import (
     Guarantee,
@@ -268,7 +270,12 @@ def _node(graph: Digraph, v: int, what: str) -> int:
 
 
 def _source_nodes(graph: Digraph, source: int | Iterable[int]) -> tuple[int, ...]:
-    found = (source,) if isinstance(source, int) else tuple(dict.fromkeys(source))
+    """The sources as Python ints, each once, in the order given: one
+    integer (a NumPy integer included) or an iterable of integers."""
+    if isinstance(source, Iterable):
+        found = tuple(dict.fromkeys(map(operator.index, source)))
+    else:
+        found = (operator.index(source),)
     for s in found:
         _node(graph, s, "source")
     return found
@@ -371,7 +378,7 @@ def _vectors(
     use."""
     if len(weight) != graph.m:
         raise ValueError(f"expected {graph.m} weight vectors, got {len(weight)}")
-    vectors = tuple(tuple(w) for w in weight)
+    vectors = python_vectors(weight)
     size = len(vectors[0]) if vectors else 1
     for a, w in enumerate(vectors):
         if len(w) != size or size == 0:
@@ -644,7 +651,8 @@ def dijkstra(
     weight : sequence of int or float
         One non-negative weight per arc.
     source : int or iterable of int
-        One source, or several sources all at distance 0.
+        One source, or several sources all at distance 0. A NumPy integer
+        is one source.
     target : int, optional
         Stop as soon as the distance of ``target`` is final. Nodes not yet
         settled then keep a provisional distance, at least the true one.
@@ -671,8 +679,11 @@ def dijkstra(
     Notes
     -----
     Complexity :math:`O((n + m) \\log n)`. A distance adds the weights
-    along its path from left to right.
+    along its path from left to right. NumPy weights (an array, or NumPy
+    numbers in a sequence) are read as the Python numbers of the same
+    values: an integer sum never wraps around.
     """
+    weight = python_numbers(weight)
     skip = _skip(graph, excluded)
     _check_nonnegative(graph, weight, skip)
     sources = _source_nodes(graph, source)
@@ -738,6 +749,8 @@ def lexicographic_dijkstra(
     Dijkstra's algorithm applies because non-negative vectors form an
     ordered monoid under componentwise addition and lexicographic order.
     Complexity :math:`O(k (n + m) \\log n)` for vectors of length ``k``.
+    NumPy weights (a two-dimensional array, or NumPy numbers in the
+    vectors) are read as the Python numbers of the same values.
     """
     skip = _skip(graph, excluded)
     vectors = _vectors(graph, weight, skip)
@@ -806,8 +819,10 @@ def bellman_ford(
 
     Notes
     -----
-    Complexity :math:`O(nm)`.
+    Complexity :math:`O(nm)`. NumPy weights are read as the Python
+    numbers of the same values, as for :func:`dijkstra`.
     """
+    weight = python_numbers(weight)
     bound = _check_weights(graph, weight)
     tolerance = float(tolerance)
     if not (math.isfinite(tolerance) and tolerance >= 0):

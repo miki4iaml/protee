@@ -50,7 +50,9 @@ def cycle_canceling(
     """Cancel negative cycles of the residual network (Klein, 1967).
 
     ``y`` is a feasible flow of the standard form, made optimal in place.
-    Returns optimal potentials.
+    Returns optimal potentials. The costs are those of a problem that
+    :func:`~protee.flow._normal.check_float_costs` accepts: no float sum of
+    Bellman-Ford overflows on the residual network.
     """
     while True:
         graph, cost, edge = _residual(normal, y)
