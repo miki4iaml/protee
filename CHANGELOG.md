@@ -137,6 +137,14 @@ and this project adheres to
   wording also fitted such a node); in `"series"` mode, a dead end becomes a loop; loops
   are kept. The paths are maximal for the interior nodes of the graph given: in
   `"two_way"` mode, contracting the result again may contract more.
+- `docs/security-and-compliance.md` describes the process, not the inventory of a version:
+  it points to the artifacts that hold the facts of each version (`pyproject.toml`,
+  `uv.lock`, the attested SBOM and provenance, `CHANGELOG.md`, the Zenodo concept DOI, the
+  CI runs), lists the changes that call for an update of the page, which the release
+  procedure (CONTRIBUTING, *Releasing*) checks for each version, and describes the methods
+  backed by SciPy: what runs (`scipy.sparse.csgraph`, `linear_sum_assignment`, and HiGHS,
+  under the MIT licence, through `linprog`), the engine their results record, and the
+  defects of SciPy that protee guards.
 
 ### Fixed
 

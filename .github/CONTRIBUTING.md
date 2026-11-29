@@ -199,7 +199,12 @@ these steps in order.
      `[x.y.z] - date`, opening with what the version brings: it becomes
      the notes of the release;
    - `README.md` and `README.fr.md` updated for the version
-     (installation from PyPI, extras).
+     (installation from PyPI, extras);
+   - the changes listed in
+     [`docs/security-and-compliance.md`](../docs/security-and-compliance.md),
+     section *When this page changes*, checked against the version (its
+     `CHANGELOG.md` section, the difference since the previous tag): the
+     page is updated only if one of them applies.
 2. A pull request `develop` → `main`, merged with a merge commit: the
    only exception to squash, so that `main` holds the exact history of
    `develop`.
