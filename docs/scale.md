@@ -44,7 +44,8 @@ method in pure Python needs. Numbers that the method in pure Python
 refuses as well (a weight not finite or negative, floats whose sums
 could overflow) are checked first, and raise its own `ValueError`, not
 one that points to it: a refusal that points to a method in pure Python
-comes only for numbers that it accepts. The one fallback protee makes
+comes only for numbers that it accepts. A decimal does not mix with
+floats or fractions, in `dijkstra` either. The one fallback protee makes
 itself is recorded in the result: the maximum flow that supports a
 minimum cost flow method ([below](#minimum-cost-flow-and-disjoint-paths)). The first call on a
 graph builds an array view of it (its arcs and their compressed sparse

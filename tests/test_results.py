@@ -525,12 +525,17 @@ def test_python_numbers_replace_numpy_numbers_only(
         np.longdouble(1),
         np.timedelta64(5, "s"),
         np.datetime64("2020-01-01"),
-        np.complex64(1j),
         "a",
         Fraction(1, 2),
     )
     for x in kept:
         assert number(x) is x
+    # A NumPy complex number becomes a Python complex, which the methods
+    # refuse as such (kept, it would compare and turn into a float).
+    for z in (np.complex64(1j), np.complex128(1 + 2j)):
+        assert type(number(z)) is complex
+        assert number(z) == complex(z)
+    assert numbers(np.array([1 + 2j])) == [1 + 2j]
     # Sequences: a copy only when a NumPy number is in it.
     ints = [1, 2]
     assert numbers(ints) is ints

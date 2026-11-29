@@ -799,10 +799,12 @@ def dijkstra_csgraph(
         to :func:`dijkstra`, all on the arcs not excluded: a
         ``fractions.Fraction``, a ``decimal.Decimal``, a
         ``numpy.longdouble``; int weights that sum to ``2**53`` or more; an
-        int beyond ``2**53`` among weights that hold a float.
+        int beyond ``2**53`` among weights that hold a float. A
+        ``decimal.Decimal`` does not mix with floats or fractions, in
+        :func:`dijkstra` either: a ``TypeError`` when a path adds them.
     TypeError
-        If a weight is not a real number (a string, a complex number), as
-        :func:`dijkstra`.
+        If a weight is not a real number (a string, a complex number,
+        NumPy's included), as :func:`dijkstra`.
     RuntimeError
         If SciPy's distances are not the shortest ones: never expected,
         never a wrong result.
@@ -857,12 +859,14 @@ def dijkstra_csgraph(
 
     skip = _csgraph.excluded_mask(graph.m, excluded)
     w = _csgraph.weight_array(weight, graph.m)
+    # The checks of dijkstra first, in its order (the weights, the sources,
+    # the target); the refusal of the domain, which points to it, after.
     refusal = _csgraph.dijkstra_refusal(w, skip)
-    if refusal is not None:
-        raise _csgraph.CsgraphDomainError(refusal)
     sources = _source_nodes(graph, source)
     if target is not None:
         _node(graph, target, "target")
+    if refusal is not None:
+        raise _csgraph.CsgraphDomainError(refusal)
     run = _csgraph.shortest_paths(array_view(graph), w, skip, sources)
     return ShortestPaths(
         status=Status.OPTIMAL,

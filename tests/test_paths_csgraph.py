@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import warnings
 from collections.abc import Collection, Sequence
 from decimal import Decimal
 from fractions import Fraction
@@ -550,17 +551,64 @@ def test_what_dijkstra_refuses_is_refused_first(weight: Any, message: str) -> No
 
 @pytest.mark.parametrize(
     "weight",
-    [np.array([1 + 0j, 2]), np.array(["1", "2"]), [1, "2"], [1, None], [1, [2]]],
-    ids=["complex", "numpy-str", "str", "none", "list"],
+    [
+        np.array([1 + 2j, 2]),
+        [np.complex128(1 + 2j), 2],
+        [1 + 2j, 2],
+        np.array(["1", "2"]),
+        [1, "2"],
+        [1, None],
+        [1, [2]],
+    ],
+    ids=["numpy-complex", "complex128", "complex", "numpy-str", "str", "none", "list"],
 )
 def test_a_weight_that_is_no_real_number_raises_a_type_error(weight: Any) -> None:
     # Not a number dijkstra computes on: a TypeError, as from dijkstra for
     # the strings and None, never a refusal that points to it.
     g = Digraph.from_arcs(3, [(0, 1), (1, 2)])
-    with pytest.raises(TypeError, match="must be a real number, got"):
-        dijkstra_csgraph(g, weight, 0)
-    with pytest.raises(TypeError, match="must be a real number, got"):
-        dijkstra_csgraph(g, weight, 0, excluded={0, 1})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no ComplexWarning, an error
+        with pytest.raises(TypeError, match="must be a real number, got"):
+            dijkstra_csgraph(g, weight, 0)
+        with pytest.raises(TypeError, match="must be a real number, got"):
+            dijkstra_csgraph(g, weight, 0, excluded={0, 1})
+        with pytest.raises(TypeError, match="must be real number"):
+            dijkstra(g, weight, 0)
+
+
+@pytest.mark.parametrize(
+    "weight",
+    [[Fraction(1, 2), 1], [2**52, 2**52], [2**60, 0.5], np.array([2**62, 2**62])],
+    ids=["fraction", "int-sum", "int-among-floats", "int64-sum"],
+)
+def test_sources_and_target_are_checked_before_the_domain(weight: Any) -> None:
+    # The checks of dijkstra come first, in its order: a bad source or
+    # target raises the ValueError of dijkstra, even on weights outside the
+    # domain; then the refusal that points to dijkstra.
+    g = Digraph.from_arcs(3, [(0, 1), (1, 2)])
+    for source, target, message in ((9, None, "source 9"), (0, 9, "target 9")):
+        with pytest.raises(ValueError, match=f"{message} is not a node") as e:
+            dijkstra_csgraph(g, weight, source, target)
+        assert not isinstance(e.value, _csgraph.CsgraphDomainError)
+        with pytest.raises(ValueError, match=f"{message} is not a node"):
+            dijkstra(g, weight, source, target)
+    with pytest.raises(_csgraph.CsgraphDomainError):
+        dijkstra_csgraph(g, weight, 0, 2)
+
+
+@pytest.mark.parametrize(
+    "weight",
+    [np.array([1e308, -1e308]), [-1, 10**400, 0.5], [-1.0, 1e308, 1e308]],
+    ids=["floats", "objects", "list"],
+)
+def test_the_float_bound_comes_before_the_signs_as_for_dijkstra(weight: Any) -> None:
+    g = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
+    w = list(weight)[: g.m] + [1.0] * (g.m - len(weight))
+    message = "the absolute weights sum beyond the float range"
+    with pytest.raises(ValueError, match=message):
+        dijkstra_csgraph(g, w, 0)
+    with pytest.raises(ValueError, match=message):
+        dijkstra(g, w, 0)
 
 
 def test_ints_are_never_promoted_to_floats() -> None:

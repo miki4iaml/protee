@@ -38,7 +38,8 @@ and this project adheres to
   `dijkstra` on the same floats). Fractions, decimals, larger sums and larger ints among
   floats are refused with a `ValueError` that points to `dijkstra`, and only for weights
   that `dijkstra` accepts (a weight that is no real number raises a `TypeError`, as from
-  `dijkstra`). Every distance is final, even with a target. protee checks SciPy's distances
+  `dijkstra`; a decimal does not mix with floats or fractions, in `dijkstra` either).
+  Every distance is final, even with a target. protee checks SciPy's distances
   (every source at 0, no arc reaches its head below its distance, every node reached has a
   path of tight arcs; otherwise a `RuntimeError`, never a wrong result) and rebuilds the
   shortest path tree from them (tight arcs, breadth first, smallest arc index): the same
@@ -145,6 +146,10 @@ and this project adheres to
   values (`FlowProblem` refused NumPy arrays, "truth value ambiguous"); so are the
   capacities of `max_flow`, which refused NumPy integers ("must be a non-negative
   integer"). A NumPy integer given as `source` is one node, not a collection of nodes.
+- The shortest path and route functions accepted NumPy complex weights and reliabilities,
+  with a `ComplexWarning` only, and returned complex distances or probabilities, while they
+  refused a Python complex. A NumPy complex number is now read as the Python complex of
+  the same value, and refused with a `TypeError` as a Python complex is.
 - `FlowProblem.with_cost(())` gave zero costs; it is refused.
 - With float costs near the float maximum, an unbounded minimum cost flow problem could
   come out optimal (Bellman-Ford's distances overflowed to `-inf` and hid the improving

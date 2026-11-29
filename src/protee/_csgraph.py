@@ -245,11 +245,13 @@ def _items_refusal(items: Sequence[Any], skip: Sequence[bool]) -> str | None:
     fraction, a decimal, a ``longdouble``).
 
     First the checks of ``dijkstra``, in its order, so that a refusal of
-    the domain, which points to it, only comes for weights it accepts:
-    every weight a real number, finite and non-negative, excluded or not;
-    the weights of the arcs not excluded, when one is not an int, summing
-    within the float range. Then the domain, decided over the arcs not
-    excluded only, the others being never read.
+    the domain, which points to it, only comes for weights its checks
+    accept (a decimal does not mix with floats or fractions in its sums
+    either): every weight a real number and finite, excluded or not; the
+    absolute weights of the arcs not excluded, when one is not an int,
+    summing within the float range; every weight non-negative. Then the
+    domain, decided over the arcs not excluded only, the others being
+    never read.
     """
     for a, x in enumerate(items):
         real = isinstance(x, Real | Decimal)  # Any, as dijkstra reads it
@@ -257,21 +259,21 @@ def _items_refusal(items: Sequence[Any], skip: Sequence[bool]) -> str | None:
             raise TypeError(f"the weight of arc {a} must be a real number, got {x!r}")
         if not _finite(x, a):
             raise ValueError(f"the weight of arc {a} is not finite: {x}")
-    for a, x in enumerate(items):
-        if x < 0:
-            raise ValueError(
-                f"the weight of arc {a} is negative ({x}): use bellman_ford"
-            )
     pairs = enumerate(zip(items, skip, strict=True))
     used = [(a, x) for a, (x, barred) in pairs if not barred]
     if not all(isinstance(x, int) for _, x in used):
-        # As dijkstra: the float sum of the weights used.
+        # As dijkstra: the float sum of the absolute weights used.
         try:
             bound = sum(abs(float(x)) for _, x in used)
         except OverflowError:  # an int beyond the float range
             raise _overflows() from None
         if not math.isfinite(bound):
             raise _overflows()
+    for a, x in enumerate(items):
+        if x < 0:
+            raise ValueError(
+                f"the weight of arc {a} is negative ({x}): use bellman_ford"
+            )
     for a, x in used:
         if not isinstance(x, int | float):
             return (
@@ -314,29 +316,31 @@ def dijkstra_refusal(w: NDArray[Any], skip: NDArray[np.bool_]) -> str | None:
     Raises
     ------
     ValueError
-        For weights that ``dijkstra`` refuses as well, checked first: a
-        weight not finite or negative, or weights of the arcs not excluded,
-        one of them not an int, whose absolute sum is beyond the float
-        range.
+        For weights that ``dijkstra`` refuses as well, checked first and
+        in its order: a weight not finite; weights of the arcs not
+        excluded, one of them not an int, whose absolute sum is beyond the
+        float range; a weight negative.
     TypeError
         For a weight that is not a real number, as ``dijkstra``.
     """
     kind = w.dtype.kind
     if kind == "O":
         return _items_refusal(w.tolist(), skip.tolist())
-    if kind == "f" and (a := _first(~np.isfinite(w))) is not None:
-        raise ValueError(f"the weight of arc {a} is not finite: {w[a].item()}")
+    used = w[~skip]
+    if kind == "f":
+        if (a := _first(~np.isfinite(w))) is not None:
+            raise ValueError(f"the weight of arc {a} is not finite: {w[a].item()}")
+        # As dijkstra, before the signs: every value computed along a path
+        # is at most this sum.
+        with np.errstate(over="ignore"):
+            bound = float(np.sum(np.abs(used), dtype=np.float64))
+        if not math.isfinite(bound):
+            raise _overflows()
     if (a := _first(w < 0)) is not None:
         raise ValueError(
             f"the weight of arc {a} is negative ({w[a].item()}): use bellman_ford"
         )
-    used = w[~skip]
     if kind == "f":
-        # Every value computed along a path is at most this sum.
-        with np.errstate(over="ignore"):
-            bound = float(np.sum(used, dtype=np.float64))
-        if not math.isfinite(bound):
-            raise _overflows()
         return None
     # A value computed along a path, d[u] + w[a], sums a simple path to u
     # and an arc that leaves u, not on it: at most the sum of the weights.
