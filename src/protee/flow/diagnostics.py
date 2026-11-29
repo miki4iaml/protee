@@ -38,6 +38,7 @@ from protee.flow._methods import (
     Prepared,
     _PreparedSimplex,
     _zero_counters,
+    engine,
     prepare,
     solve,
 )
@@ -112,10 +113,12 @@ class FlowRanges(ResultCore):
     optimum); the counters of the flow method summed over them (see
     :class:`~protee.flow.FlowResult`: ``pivots``, ``degenerate_pivots``
     and ``bound_flips``, or ``cycles_canceled`` and ``bellman_ford_runs``,
-    or ``augmentations`` and ``dijkstra_runs``); and
-    ``feasibility_augmentations`` and ``feasibility_phases`` of the
-    feasibility check (Dinic) that comes first over the feasible flows,
-    zero at the optimum. ``inputs`` covers the problem.
+    or ``augmentations`` and ``dijkstra_runs``, or ``augmentations`` and
+    ``csgraph_calls``); and ``feasibility_augmentations`` and
+    ``feasibility_phases`` of the feasibility check (Dinic) that comes
+    first over the feasible flows, zero at the optimum. ``inputs`` covers
+    the problem; ``engine`` is that of the flow method (SciPy and its
+    version for a method backed by SciPy), outside it.
     """
 
     minimum: tuple[int, ...] | None = None
@@ -198,6 +201,7 @@ def flow_ranges(problem: FlowProblem, *, method: str, at_optimum: bool) -> FlowR
             guarantee=FLOW_RANGES.guarantee,
             parameters={"method": method, "at_optimum": at_optimum},
             counters=counters,
+            engine=engine(method),
             certificate=certificate,
             minimum=minimum,
             maximum=maximum,
@@ -259,9 +263,10 @@ class UnattainableBounds(ResultCore):
     ``counters`` are those of ``ranges`` (see :class:`FlowRanges`):
     ``solves``, the counters of the flow method (``pivots``,
     ``degenerate_pivots`` and ``bound_flips``, or ``cycles_canceled`` and
-    ``bellman_ford_runs``, or ``augmentations`` and ``dijkstra_runs``),
-    ``feasibility_augmentations`` and ``feasibility_phases``. ``inputs``
-    covers the problem.
+    ``bellman_ford_runs``, or ``augmentations`` and ``dijkstra_runs``, or
+    ``augmentations`` and ``csgraph_calls``), ``feasibility_augmentations``
+    and ``feasibility_phases``. ``inputs`` covers the problem; ``engine``
+    is that of the flow method, outside it.
     """
 
     upper: tuple[int, ...] = ()
@@ -317,6 +322,7 @@ def unattainable_bounds(problem: FlowProblem, *, method: str) -> UnattainableBou
         guarantee=UNATTAINABLE_BOUNDS.guarantee,
         parameters={"method": method},
         counters=ranges.counters,
+        engine=ranges.engine,
         certificate=ranges.certificate,
         upper=upper,
         lower=lower,

@@ -165,6 +165,25 @@ def engine(method: str) -> str | None:
     return ENGINE
 
 
+def supported[T](run: Callable[[MaxFlowMethod], T], method: MaxFlowMethod) -> T:
+    """``run(method)``, a maximum flow that supports a minimum cost flow
+    method (its cut of infeasibility, its count of disjoint paths).
+
+    For ``dinic_csgraph``, the declared fallback: ``run("dinic")`` when the
+    numbers are outside its domain (``CsgraphDomainError``), ``dinic``
+    being exact on ints of any size. The result of ``run`` names the
+    method that ran (``Feasibility.method``) or its counters do.
+    """
+    if method != "dinic_csgraph":
+        return run(method)
+    from protee._csgraph import CsgraphDomainError
+
+    try:
+        return run(method)
+    except CsgraphDomainError:
+        return run("dinic")
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class MaxFlowResult(ResultCore):
     """Maximum flow and minimum cut.

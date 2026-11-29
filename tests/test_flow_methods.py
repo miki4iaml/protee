@@ -38,7 +38,14 @@ OPTIMAL = Status.OPTIMAL
 SIMPLEX_RULES = [
     ("network_simplex", {"pivot_rule": rule}) for rule in ("block_search", "dantzig")
 ]
-VARIANTS = [*SIMPLEX_RULES, ("cycle_canceling", {}), ("successive_shortest_paths", {})]
+PURE_VARIANTS = [
+    *SIMPLEX_RULES,
+    ("cycle_canceling", {}),
+    ("successive_shortest_paths", {}),
+]
+# The methods in pure Python are exact on ints of any size; the method
+# backed by SciPy, on its domain (tests/test_flow_ssp_csgraph.py).
+VARIANTS = [*PURE_VARIANTS, ("successive_shortest_paths_csgraph", {})]
 
 
 def check_optimal(problem: FlowProblem, result: FlowResult) -> None:
@@ -174,7 +181,7 @@ def test_documented_example() -> None:
         )
 
 
-@pytest.mark.parametrize(("method", "options"), VARIANTS)
+@pytest.mark.parametrize(("method", "options"), PURE_VARIANTS)
 def test_int_costs_are_exact_whatever_their_size(
     method: str, options: dict[str, str]
 ) -> None:
@@ -239,8 +246,9 @@ def test_method_choice_is_explicit() -> None:
         "network_simplex",
         "cycle_canceling",
         "successive_shortest_paths",
+        "successive_shortest_paths_csgraph",
     ]
-    assert methods()[:3] == methods("min_cost_flow")
+    assert methods()[:4] == methods("min_cost_flow")
     assert methods("min_cost_flow")[0].warm_start
 
 
