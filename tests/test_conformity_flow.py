@@ -13,9 +13,10 @@ from __future__ import annotations
 import itertools
 from collections import Counter, deque
 from collections.abc import Callable, Sequence
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
+from assignment_cases import Matrix, check_hall_set, matrices
 from conformity import check_core, check_options, check_registry
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
@@ -24,13 +25,16 @@ from oracles import (
     check_certificate,
     check_cut,
     disjoint_cases,
+    free_path,
     networks,
     networkx_oracle,
     problems,
     same_value,
 )
 
+from protee import paths
 from protee.flow import (
+    Assignment,
     DisjointPaths,
     Feasibility,
     FlowProblem,
@@ -38,6 +42,7 @@ from protee.flow import (
     InfeasibleCut,
     MaxFlowResult,
     Status,
+    assignment,
     check_feasibility,
     disjoint_paths,
     max_flow,
@@ -46,24 +51,29 @@ from protee.flow import (
     solve,
 )
 from protee.flow.diagnostics import (
+    BasisOptimality,
     FlowRanges,
     UnattainableBounds,
     Uniqueness,
+    basis_optimality,
     flow_ranges,
     optimum_uniqueness,
     unattainable_bounds,
 )
 from protee.graph import Digraph
-from protee.results import GuaranteeKind
+from protee.results import GuaranteeKind, MethodInfo, ResultCore
 
 INFOS = {(info.problem, info.name): info for info in methods()}
 MIN_COST = [info.name for info in methods("min_cost_flow")]
 MAX_FLOW = [info.name for info in methods("max_flow")]
+ASSIGNMENT = [info.name for info in methods("assignment")]
 VARIANTS = [
     ("network_simplex", {"pivot_rule": "block_search"}),
     ("network_simplex", {"pivot_rule": "dantzig"}),
     ("cycle_canceling", {}),
     ("successive_shortest_paths", {}),
+    ("successive_shortest_paths_csgraph", {}),
+    ("highs", {}),
 ]
 TRIANGLE = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
 EXAMPLE = FlowProblem(TRIANGLE, upper=(2, 2, 1), cost=(1, 1, 3), supply=(3, 0, -3))
@@ -75,8 +85,27 @@ COUNTERS = {
     "network_simplex": {"pivots", "degenerate_pivots", "bound_flips"},
     "cycle_canceling": {"cycles_canceled", "bellman_ford_runs"},
     "successive_shortest_paths": {"augmentations", "dijkstra_runs"},
+    "successive_shortest_paths_csgraph": {"augmentations", "csgraph_calls"},
+    "highs": {"lp_solves", "lp_rows", "lp_columns", "lp_nonzeros"},
 }
+# The minimum cost flow methods backed by SciPy: SciPy is their engine, and
+# SciPy's Dinic supports them (their cut of infeasibility, their count of
+# disjoint paths); Dinic in pure Python supports the others.
+BY_SCIPY = {"successive_shortest_paths_csgraph", "highs"}
 FEASIBILITY_COUNTERS = {"feasibility_augmentations", "feasibility_phases"}
+# The counters of each assignment method, as Assignment documents them.
+ASSIGNMENT_COUNTERS = {
+    "jonker_volgenant": {"lsa_calls", "matrix_columns", "dual_passes", "hall_searches"},
+    "network_simplex": {"pivots", "degenerate_pivots", "bound_flips", "hall_searches"},
+    "greedy": {"greedy_choices", "repairs", "hall_searches"},
+}
+# The counters of each maximum flow method, as MaxFlowResult documents
+# them; the feasibility check reports those of its method.
+MAX_FLOW_COUNTERS = {
+    "dinic": {"augmentations", "phases"},
+    "dinic_csgraph": {"csgraph_calls", "node_pairs", "reached_nodes"},
+    "edmonds_karp": {"augmentations", "phases"},
+}
 TWO_WAYS = Digraph.from_arcs(2, [(0, 1), (1, 0)])
 # One arc cannot carry the supply; a cycle of negative cost and no bound.
 INFEASIBLE = FlowProblem(Digraph.from_arcs(2, [(0, 1)]), upper=(1,), supply=(2, -2))
@@ -90,23 +119,33 @@ def test_registry() -> None:
             "network_simplex",
             "cycle_canceling",
             "successive_shortest_paths",
+            "successive_shortest_paths_csgraph",
+            "highs",
         ],
-        "max_flow": ["dinic", "edmonds_karp"],
-        "feasibility": ["dinic", "edmonds_karp"],
+        "max_flow": ["dinic", "dinic_csgraph", "edmonds_karp"],
+        "feasibility": ["dinic", "dinic_csgraph", "edmonds_karp"],
         "disjoint_paths": [
             "network_simplex",
             "cycle_canceling",
             "successive_shortest_paths",
+            "successive_shortest_paths_csgraph",
+            "highs",
         ],
+        "assignment": ["jonker_volgenant", "network_simplex", "greedy"],
         "flow_ranges": ["flow_ranges"],
         "unattainable_bounds": ["unattainable_bounds"],
         "optimum_uniqueness": ["optimum_uniqueness"],
+        "basis_optimality": ["basis_optimality"],
     }
     found = {problem: [info.name for info in methods(problem)] for problem in expected}
     assert found == expected
     assert methods() == tuple(info for p in expected for info in methods(p))
+    # Every method is exact, but the named heuristic of the assignment.
     for info in methods():
-        assert info.guarantee.kind is GuaranteeKind.EXACT
+        bounded = (info.problem, info.name) == ("assignment", "greedy")
+        kind = GuaranteeKind.BOUNDED if bounded else GuaranteeKind.EXACT
+        assert info.guarantee.kind is kind, info
+    assert [info.warm_start for info in methods("assignment")] == [False, True, False]
     with pytest.raises(ValueError, match="unknown flow problem 'shortest_paths'"):
         methods("shortest_paths")
 
@@ -115,15 +154,18 @@ def test_registry_options_are_keywords_of_their_functions() -> None:
     # The minimum cost flow methods take their options through **options,
     # checked by prepare against the registry.
     functions: dict[str, Callable[..., object]] = {
+        "assignment": assignment,
         "disjoint_paths": disjoint_paths,
         "flow_ranges": flow_ranges,
         "unattainable_bounds": unattainable_bounds,
+        "basis_optimality": basis_optimality,
     }
     for info in methods():
         if info.problem in functions:
             check_options(info, functions[info.problem])
     assert INFOS["flow_ranges", "flow_ranges"].options == ("method", "at_optimum")
     assert INFOS["unattainable_bounds", "unattainable_bounds"].options == ("method",)
+    assert INFOS["basis_optimality", "basis_optimality"].options == ()
 
 
 def test_counter_names_do_not_depend_on_the_outcome() -> None:
@@ -281,7 +323,7 @@ def check_minimum_cut(
 
 
 @pytest.mark.parametrize("method", MAX_FLOW)
-@given(case=networks())
+@given(case=networks(free=True))
 @settings(max_examples=60)
 def test_max_flow_conforms(
     method: str, case: tuple[Digraph, list[int | None], int, int]
@@ -293,13 +335,22 @@ def test_max_flow_conforms(
     def run() -> MaxFlowResult:
         return max_flow(graph, capacity, s, t, method=method)  # type: ignore[arg-type]
 
+    if free_path(graph, capacity, s, t):
+        with pytest.raises(ValueError, match="unbounded"):
+            run()
+        return
     result = run()
     check_core(result, INFOS["max_flow", method], run)
     assert result.status is Status.OPTIMAL
     assert result.certificate is None
     assert dict(result.parameters) == {}
-    assert set(result.counters) == {"augmentations", "phases"}
+    assert set(result.counters) == MAX_FLOW_COUNTERS[method]
     check_minimum_cut(graph, capacity, s, t, result)
+    # The smallest source side of a minimum cut, whatever the method.
+    assert (
+        result.source_side
+        == max_flow(graph, capacity, s, t, method="dinic").source_side
+    )
 
 
 def test_max_flow_fingerprint_and_counters() -> None:
@@ -329,6 +380,7 @@ def test_feasibility_conforms(method: str, problem: FlowProblem) -> None:
 
     result = run()
     check_core(result, INFOS["feasibility", method], run)
+    assert set(result.counters) == MAX_FLOW_COUNTERS[method]
     assert result.feasible == (result.status is Status.OPTIMAL)
     assert result.cut is result.certificate
     if result.feasible:
@@ -359,10 +411,77 @@ def test_feasibility_has_no_default_method() -> None:
     # Objective 2 of AGENTS.md: the caller names the method.
     with pytest.raises(TypeError, match="method"):
         check_feasibility(EXAMPLE)  # type: ignore[call-arg]
-    # A prepared problem checks its structure with Dinic, and says so.
-    prepared = prepare(EXAMPLE, method="cycle_canceling")
-    assert prepared.feasibility().method == "dinic"
-    assert prepared.feasibility() == check_feasibility(EXAMPLE, method="dinic")
+    # A prepared problem checks its structure with Dinic, and says so: in
+    # pure Python, or by SciPy for a method backed by SciPy.
+    for method in MIN_COST:
+        counting: Literal["dinic", "dinic_csgraph"] = (
+            "dinic_csgraph" if method in BY_SCIPY else "dinic"
+        )
+        prepared = prepare(EXAMPLE, method=method)
+        assert prepared.feasibility().method == counting
+        assert prepared.feasibility() == check_feasibility(EXAMPLE, method=counting)
+
+
+def test_the_guarantee_of_a_method_backed_by_an_engine_states_its_domain() -> None:
+    # A method whose results carry an engine (found by running it, not by
+    # its name) states its domain in its guarantee: the bound it computes
+    # within, and what it refuses beyond (docs/scale.md).
+    g = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
+
+    def call(f: Callable[..., ResultCore], *args: Any, **kw: Any) -> Callable[[], Any]:
+        return lambda: f(*args, **kw)
+
+    runs: list[tuple[MethodInfo, Callable[[], ResultCore]]] = []
+    for info in methods("min_cost_flow"):
+        runs.append((info, call(solve, EXAMPLE, method=info.name)))
+    for info in methods("disjoint_paths"):
+        runs.append(
+            (
+                info,
+                call(
+                    disjoint_paths,
+                    g,
+                    [1, 1, 1],
+                    0,
+                    2,
+                    1,
+                    disjoint="arcs",
+                    method=info.name,
+                ),
+            )
+        )
+    for info in methods("max_flow"):
+        runs.append((info, call(max_flow, g, [1, 1, 1], 0, 2, method=info.name)))
+    for info in methods("feasibility"):
+        runs.append((info, call(check_feasibility, EXAMPLE, method=info.name)))
+    for info in methods("assignment"):
+        runs.append((info, call(assignment, [[1, 2]], method=info.name)))
+    for info in paths.methods():
+        if info.problem == "shortest_paths":
+            runs.append((info, call(getattr(paths, info.name), g, [1, 1, 1], 0)))
+    backed = set()
+    for info, run in runs:
+        statement = info.guarantee.statement
+        if run().engine is not None:
+            backed.add(info.name)
+            assert "2**" in statement, (info.problem, info.name, statement)
+            assert "refused" in statement, (info.problem, info.name, statement)
+        else:
+            assert "refused" not in statement, (info.problem, info.name)
+    assert backed == {
+        "successive_shortest_paths_csgraph",
+        "highs",
+        "dinic_csgraph",
+        "jonker_volgenant",
+        "dijkstra_csgraph",
+    }
+
+
+def test_the_engine_is_that_of_the_method_whatever_the_outcome() -> None:
+    for method in MIN_COST:
+        for problem in (EXAMPLE, INFEASIBLE, UNBOUNDED):
+            result = solve(problem, method=method)
+            assert (result.engine is None) == (method not in BY_SCIPY)
 
 
 # Disjoint paths
@@ -424,12 +543,14 @@ def test_disjoint_paths_conform(
     result = run()
     check_core(result, INFOS["disjoint_paths", method], run)
     assert dict(result.parameters) == {"disjoint": disjoint}
+    counting = "dinic_csgraph" if method in BY_SCIPY else "dinic"
     assert set(result.counters) == {
         *COUNTERS[method],
-        "max_flow_augmentations",
-        "max_flow_phases",
+        *(f"max_flow_{name}" for name in MAX_FLOW_COUNTERS[counting]),
     }
-    assert result.counters["max_flow_augmentations"] == result.max_paths
+    assert (result.engine is None) == (method not in BY_SCIPY)
+    if counting == "dinic":
+        assert result.counters["max_flow_augmentations"] == result.max_paths
     if result.status is Status.OPTIMAL:
         assert result.certificate is None
         assert len(result.paths) == k <= result.max_paths
@@ -477,6 +598,50 @@ def test_disjoint_paths_fingerprint() -> None:
     }
 
 
+# Assignment
+
+
+@pytest.mark.parametrize("method", ASSIGNMENT)
+@given(case=matrices())
+@settings(max_examples=60)
+def test_assignment_conforms(
+    method: str, case: tuple[Matrix, list[int] | None]
+) -> None:
+    rows, capacity = case
+
+    def run() -> Assignment:
+        return assignment(rows, capacity=capacity, method=method)  # type: ignore[arg-type]
+
+    result = run()
+    check_core(result, INFOS["assignment", method], run)
+    assert dict(result.parameters) == {}
+    assert set(result.counters) == ASSIGNMENT_COUNTERS[method]
+    # SciPy is the engine of jonker_volgenant, whatever the outcome.
+    assert (result.engine is None) == (method != "jonker_volgenant")
+    if result.status is Status.INFEASIBLE:
+        check_hall_set(rows, capacity, result.certificate)
+        return
+    assert result.certificate is None
+    exact = INFOS["assignment", method].guarantee.kind is GuaranteeKind.EXACT
+    assert result.status is (Status.OPTIMAL if exact else Status.FEASIBLE)
+    assert (result.row_duals is not None) == exact
+
+
+def test_assignment_fingerprint() -> None:
+    def run(rows: object, method: str = "network_simplex", **capacity: object) -> str:
+        return assignment(rows, method=method, **capacity).inputs  # type: ignore[arg-type]
+
+    base = run([[4, 1, 3], [2, 0, 5]])
+    assert run(((4, 1, 3), (2, 0, 5))) == base
+    assert run([[4, 1, 3], [2, 0, 5]], capacity=(1, 1, 1)) == base
+    assert run([[4, 1, 3], [2, 0, 5]], capacity=(1, 2, 1)) != base
+    assert run([[4, 1, 3], [2, 0, 4]]) != base
+    others = {run([[4, 1, 3], [2, 0, 5]], method=m) for m in ASSIGNMENT}
+    assert len(others) == 3
+    # Named after its problem: never the fingerprint of a flow result.
+    assert base not in {solve(EXAMPLE, method=m).inputs for m in MIN_COST}
+
+
 # Diagnostics
 
 
@@ -494,6 +659,8 @@ def test_flow_ranges_conform(
     assert dict(result.parameters) == {"method": flow_method, "at_optimum": at_optimum}
     # The parameters are the keyword arguments of the call: they replay it.
     assert flow_ranges(problem, **result.parameters) == result  # type: ignore[arg-type]
+    # The engine of the flow method, if any.
+    assert (result.engine is None) == (flow_method not in BY_SCIPY)
     assert set(result.counters) == {
         "solves",
         *COUNTERS[flow_method],
@@ -545,6 +712,8 @@ def test_unattainable_bounds_conform(flow_method: str, problem: FlowProblem) -> 
     assert unattainable_bounds(problem, **result.parameters) == result  # type: ignore[arg-type]
     assert result.status is result.ranges.status
     assert dict(result.counters) == dict(result.ranges.counters)
+    assert result.engine == result.ranges.engine
+    assert (result.engine is None) == (flow_method not in BY_SCIPY)
     flows = all_flows(problem)
     if result.status is not Status.OPTIMAL:
         assert not flows
@@ -647,3 +816,65 @@ def test_uniqueness_counters_and_fingerprint() -> None:
     wider = FlowProblem(Digraph.from_arcs(1, [(0, 0)]), upper=(3,))
     widened = solve(wider, method="network_simplex")
     assert optimum_uniqueness(wider, widened).inputs != found.inputs
+
+
+@given(
+    problem=problems(),
+    vectors=st.lists(st.lists(st.integers(-4, 6), min_size=9, max_size=9), max_size=4),
+    sense=st.sampled_from([None, "min", "max"]),
+)
+@settings(max_examples=60)
+def test_basis_optimality_conforms(
+    problem: FlowProblem, vectors: list[list[int]], sense: Literal["min", "max"] | None
+) -> None:
+    m = problem.graph.m
+    costs = [v[:m] for v in vectors]
+    if not solve(problem, method="network_simplex").optimal:
+        return
+
+    def run() -> BasisOptimality:
+        # A prepared problem never solved: solved first, then read.
+        prepared = prepare(problem, method="network_simplex")
+        return basis_optimality(prepared, costs, sense=sense)
+
+    result = run()
+    check_core(result, INFOS["basis_optimality", "basis_optimality"], run)
+    assert result.status is Status.OPTIMAL
+    assert result.certificate is None
+    assert dict(result.parameters) == {}
+    assert set(result.counters) == {"vectors", "tree_levels", "priced_arcs"}
+    assert result.counters["vectors"] == len(costs)
+    for field in (result.optimal, result.breaking, result.objective, result.potentials):
+        assert len(field) == len(costs)
+    effective = problem.sense if sense is None else sense
+    for k, cost in enumerate(costs):
+        assert result.optimal[k] == (not result.breaking[k])
+        assert (result.objective[k] is None) == (not result.optimal[k])
+        assert (result.potentials[k] is None) == (not result.optimal[k])
+        vector = problem.with_cost(cost, effective)
+        status, value = networkx_oracle(vector)
+        if result.optimal[k]:
+            assert (status, value) == ("optimal", result.objective[k])
+
+
+def test_basis_optimality_fingerprint() -> None:
+    def run(
+        costs: Sequence[Sequence[int]],
+        sense: Literal["min", "max"] | None = None,
+        problem: FlowProblem = EXAMPLE,
+        **options: str,
+    ) -> BasisOptimality:
+        prepared = prepare(problem, method="network_simplex", **options)
+        return basis_optimality(prepared, costs, sense=sense)
+
+    base = run([(1, 1, 3), (1, 1, 1)])
+    assert run([[1, 1, 3], [1, 1, 1]]).inputs == base.inputs
+    assert run([(1, 1, 3), (1, 1, 1)], "min").inputs == base.inputs
+    assert run([(1, 1, 3)]).inputs != base.inputs
+    assert run([(1, 1, 3), (1, 1, 1)], "max").inputs != base.inputs
+    assert run([(1, 1, 3), (1, 1, 1)], pivot_rule="dantzig").inputs != base.inputs
+    other = EXAMPLE.with_cost((1, 2, 3))
+    assert run([(1, 1, 3), (1, 1, 1)], problem=other).inputs != base.inputs
+    # Named after the diagnostic: never the fingerprint of a solve.
+    assert base.inputs != solve(EXAMPLE, method="network_simplex").inputs
+    assert dict(base.counters) == {"vectors": 2, "tree_levels": 2, "priced_arcs": 2}

@@ -199,7 +199,12 @@ these steps in order.
      `[x.y.z] - date`, opening with what the version brings: it becomes
      the notes of the release;
    - `README.md` and `README.fr.md` updated for the version
-     (installation from PyPI, extras).
+     (installation from PyPI, extras);
+   - the changes listed in
+     [`docs/security-and-compliance.md`](../docs/security-and-compliance.md),
+     section *When this page changes*, checked against the version (its
+     `CHANGELOG.md` section, the difference since the previous tag): the
+     page is updated only if one of them applies.
 2. A pull request `develop` → `main`, merged with a merge commit: the
    only exception to squash, so that `main` holds the exact history of
    `develop`.
@@ -237,7 +242,9 @@ these steps in order.
   --with "protee[viz,units]==x.y.z" python -c "import protee.viz, pint"`,
   then the same with `3.14`. `--refresh-package protee` makes uv read the
   index again: just after a publication, its cache may still hold the
-  former index, without the new version (found for 0.3.0).
+  former index, without the new version (found for 0.3.0). PyPI itself
+  may need a minute more: if the new version is still not found, wait,
+  then run the command again (found for 0.4.0).
 - Conclude from PyPI, not from the state GitHub shows: a job may still
   show as pending when PyPI has the files.
 

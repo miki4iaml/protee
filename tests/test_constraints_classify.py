@@ -485,7 +485,8 @@ def test_article_3_cites_the_threshold_crossed_and_its_source() -> None:
 
 
 def test_propagate_is_decided_by_a_characteristic_at_the_highest_rank() -> None:
-    # DD9: 27 m is the 3rd category whatever the mass.
+    # The known values decide already, the unknown does not propagate:
+    # 27 m is the 3rd category whatever the mass.
     d = article_3(load(length=27.0, width=3.5))
     value = d["category"]
     assert value.value == "3"

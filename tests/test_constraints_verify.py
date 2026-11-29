@@ -121,8 +121,9 @@ def routing_view(
 
 
 def test_exclude_policy_leaves_no_route() -> None:
-    # A6: a ban stays a ban; with unknowns excluded, the target is cut off,
-    # and no penalty replaces the ban silently.
+    # The nature of an effect is declared: a ban stays a ban; with unknowns
+    # excluded, the target is cut off, and no penalty replaces the ban
+    # silently.
     view = routing_view(UnknownPolicy.EXCLUDE)
     assert view.excluded == (1, 3, 4)
     sp = dijkstra(ROADS, view.times(LENGTH, SPEEDS), 0, 3, excluded=view.excluded)
@@ -132,7 +133,7 @@ def test_exclude_policy_leaves_no_route() -> None:
 
 
 def test_admitted_unknown_is_counted_on_the_route() -> None:
-    # A3: the unknown is admitted and counted, never presumed compatible.
+    # The unknown is admitted and counted, never presumed compatible.
     view = routing_view(UnknownPolicy.ADMIT_AND_COUNT)
     times = view.times(LENGTH, SPEEDS)
     assert times == (2.0, 1.0, 2.0, 1.0, 2.0)
@@ -172,7 +173,7 @@ def test_plain_weights_refuse_a_capped_view() -> None:
 
 
 def test_forgetful_solver_is_caught_by_verification() -> None:
-    # A1: the status comes from verification, whatever the solver says.
+    # The status comes from verification, whatever the solver says.
     data, vals = roads_data(), resolved()
     forgot = Route(arcs=(0, 1), cost=2)
     without_speed = compose(
@@ -220,7 +221,8 @@ def test_speed_cap_without_length() -> None:
 
 
 def test_penalty_prefers_known_arcs_at_equal_length() -> None:
-    # A3: two parallel arcs of equal length, one of unknown membership.
+    # The unknown is counted and minimized: two parallel arcs of equal
+    # length, one of unknown membership.
     graph = Digraph.from_arcs(2, [(0, 1), (0, 1)])
     data = ArcData(2, (Attribute.numeric("in_zone", [None, 0]),))
     vals = resolved()
@@ -295,7 +297,8 @@ def test_verify_route_accepts_route_results() -> None:
 
 
 def test_unresolved_scope_label_is_refused() -> None:
-    # A8: an undeclared element is refused, never read as an empty scope.
+    # Every cited identifier is resolved: an undeclared element is refused,
+    # never read as an empty scope.
     typo = requirement(
         "ADM-TYPO",
         "threshold_admissibility",
@@ -387,8 +390,9 @@ def test_random_cases_give_varied_routes() -> None:
 
 
 def test_check_inputs_says_what_can_be_proved() -> None:
-    # A4: coverage by element type, provability against the threshold,
-    # derived attributes, and the best status a result can reach.
+    # The check of the inputs says in advance what can be proved: coverage
+    # by element type, provability against the threshold, derived
+    # attributes, and the best status a result can reach.
     width = requirement(
         "ADM-WIDTH",
         "threshold_admissibility",
@@ -525,7 +529,8 @@ def test_check_inputs_partial_coverage() -> None:
 
 
 def test_table_is_generated_and_follows_the_values() -> None:
-    # A9: the table follows a change of value without any change of text.
+    # Tables are generated from the results: the table follows a change of
+    # value without any change of text.
     view = routing_view(UnknownPolicy.ADMIT_AND_COUNT)
     reqs = requirement_set()
     for mass, status in ((40.0, S.APPLIED), (44.0, S.NOT_APPLIED)):
@@ -618,7 +623,8 @@ def test_profile_bounds_come_from_sourced_requirements(method: str) -> None:
 
 
 def test_forgotten_bound_is_caught_on_the_flow() -> None:
-    # A1 on flows: the solver dropped OC-L03; verification still sees it.
+    # The status comes from verification, on flows too: the solver dropped
+    # OC-L03; verification still sees it.
     reqs, data, vals = profile(OC_ALL, OC_L03, RETURN)
     forgetful = bounded(*profile(OC_ALL, RETURN))
     result = solve(forgetful, method="network_simplex")

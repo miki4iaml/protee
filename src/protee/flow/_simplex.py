@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from protee.flow._normal import Normal, tolerance_for
 
@@ -30,6 +30,25 @@ type Number = int | float
 type PivotRule = Literal["block_search", "dantzig"]
 
 TREE, LOWER, UPPER = 0, 1, -1
+
+
+class Basis(NamedTuple):
+    """A snapshot of the spanning tree of a :class:`NetworkSimplex`.
+
+    The ``n`` real nodes and the root ``n`` hang from their ``parent``
+    (``-1`` for the root) by the arc ``pred`` (``-1`` for the root): a real
+    arc ``a < m``, or the artificial arc ``m + v`` of node ``v``; ``up`` is
+    true when that arc points from the node to its parent; ``depth``
+    counts the arcs from the root. ``state`` gives each of the ``m + n``
+    arcs its place: ``TREE``, or out of the tree at its ``LOWER`` or
+    ``UPPER`` bound.
+    """
+
+    parent: tuple[int, ...]
+    pred: tuple[int, ...]
+    up: tuple[bool, ...]
+    depth: tuple[int, ...]
+    state: tuple[int, ...]
 
 
 class NetworkSimplex:
@@ -227,3 +246,14 @@ class NetworkSimplex:
     def solution(self) -> tuple[list[int], list[Number]]:
         """Flows of the real arcs and potentials of the real nodes."""
         return self.flow[: self.m], self.potential[: self.n]
+
+    def basis(self) -> Basis:
+        """A snapshot of the current spanning tree, which later pivots leave
+        unchanged."""
+        return Basis(
+            tuple(self.parent),
+            tuple(self.pred),
+            tuple(self.up),
+            tuple(self.depth),
+            tuple(self.state),
+        )

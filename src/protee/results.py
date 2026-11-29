@@ -7,14 +7,16 @@ Every method of a problem returns the same result type, built on
 :class:`ResultCore`: a :class:`Status`, the certificate the status calls
 for, the :class:`Guarantee` of the method, a bound and its gap when one is
 known, deterministic work counters, the name of the method, its
-parameters, the version of protee and a fingerprint of the inputs.
+parameters, the version of protee (and of the external engine of a
+method backed by one) and a fingerprint of the inputs.
 
 - :class:`Status`: optimal, feasible, infeasible, unbounded, or a work
   limit reached;
 - certificates: :class:`InfeasibleCut` (Gale, Hoffman),
   :class:`NegativeCycle`, :class:`SeparatingCut` (no path from the
-  sources to a target) and :class:`CrossedCuts` (two nodes, neither
-  reaching the other);
+  sources to a target), :class:`CrossedCuts` (two nodes, neither
+  reaching the other) and :class:`HallSet` (rows of an assignment that
+  the columns they admit cannot all take);
 - :class:`Guarantee` and :class:`MethodInfo`: what a method of a registry
   promises, and how it is described.
 
@@ -38,6 +40,7 @@ __all__ = [
     "CrossedCuts",
     "Guarantee",
     "GuaranteeKind",
+    "HallSet",
     "InfeasibleCut",
     "InfeasibleSubset",
     "MethodInfo",
@@ -189,8 +192,46 @@ class InfeasibleSubset:
     requirements: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class HallSet:
+    """Rows of an assignment problem that cannot all be assigned: the
+    columns they admit hold fewer places than they are (Hall, 1935).
+
+    Each row takes one column, among those it admits (at a finite cost),
+    and column ``j`` takes at most ``capacity[j]`` rows. The rows of the
+    set can only take the columns of ``columns``, which hold ``capacity``
+    places in all, fewer than the rows: no assignment places every row.
+    Conversely, by Hall's theorem (each column counted as many times as
+    its capacity), when no such set exists, every row can be placed.
+
+    Attributes
+    ----------
+    rows : tuple of int
+        The rows of the set, in increasing order.
+    columns : tuple of int
+        Every column that one of the rows admits, in increasing order
+        (a column of capacity 0 included).
+    capacity : int
+        The sum of the capacities of ``columns``.
+    """
+
+    rows: tuple[int, ...]
+    columns: tuple[int, ...]
+    capacity: int
+
+    @property
+    def excess(self) -> int:
+        """``len(rows) - capacity``, positive: the rows left without a place."""
+        return len(self.rows) - self.capacity
+
+
 type Certificate = (
-    InfeasibleCut | NegativeCycle | SeparatingCut | CrossedCuts | InfeasibleSubset
+    InfeasibleCut
+    | NegativeCycle
+    | SeparatingCut
+    | CrossedCuts
+    | InfeasibleSubset
+    | HallSet
 )
 
 
@@ -293,6 +334,16 @@ class ResultCore:
         of work the method did not do is zero.
     version : str
         Version of protee that produced the result.
+    engine : str, optional
+        The external engine of a method backed by one, its version, the
+        operating system and the processor architecture of the process
+        (``"scipy 1.18.1 (win32, amd64)"``); ``None`` for a method in pure
+        Python. It does not name the build of the engine. Such a method
+        gives the same result on the same inputs with the same installation
+        of its engine. Its status, its optimal value and its certificates of
+        infeasibility and unboundedness never depend on the engine; a
+        solution among several optima, and its dual values, may. Not part
+        of :attr:`inputs`.
     bound : int or float, optional
         A bound on the optimal value, when the method computes one.
     gap : int or float, optional
@@ -315,6 +366,7 @@ class ResultCore:
     parameters: Mapping[str, object] = field(default_factory=dict)
     counters: Mapping[str, int] = field(default_factory=dict)
     version: str = __version__
+    engine: str | None = None
     bound: Number | None = None
     gap: Number | None = None
     certificate: Certificate | None = None
@@ -348,15 +400,18 @@ class ResultCore:
         it covers are those the docstring of each result type lists.
 
         The same call on the same inputs gives the same result, counters
-        included. Two results with the same fingerprint and the same
-        version answer the same question on the same inputs: the same
-        status and, for an exact method, the same optimal value. Their
+        included; for a method backed by an external engine, with the same
+        installation of it (:attr:`engine` names its version, the operating
+        system and the processor architecture, and the fingerprint leaves
+        it out). Two results with the same fingerprint and
+        the same version answer the same question on the same inputs: the
+        same status and, for an exact method, the same optimal value. Their
         solution and counters may still differ after a warm start of a
-        prepared problem (``protee.flow.prepare``), when several optima
-        exist. Conflicts and relaxations are apart: their feasibility test
-        and cost function, callables, are not part of the fingerprint, so
-        two calls with different tests share it, and their results may
-        differ in anything the test decides.
+        prepared problem (``protee.flow.prepare``), or under another engine,
+        when several optima exist. Conflicts and relaxations are apart:
+        their feasibility test and cost function, callables, are not part
+        of the fingerprint, so two calls with different tests share it, and
+        their results may differ in anything the test decides.
 
         Raises
         ------

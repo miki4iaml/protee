@@ -34,8 +34,9 @@ code and the tests enforce it.
    algorithms: exact and approximate methods side by side, with their gap.
 3. **Comparable and verifiable results.** All methods of a problem
    return the same result type: status, solution, certificates,
-   deterministic work counters, the method's name and the package
-   version; a shared conformity suite runs every method of the registry
+   deterministic work counters, the method's name, the package version
+   and, for a method backed by an external engine, that engine; a shared
+   conformity suite runs every method of the registry
    on the same instances. A negative answer comes with a certificate (a
    violated cut for infeasibility, an improving cycle for unboundedness);
    an optimum comes with its dual values; a heuristic result comes with a
@@ -43,7 +44,8 @@ code and the tests enforce it.
    its method guarantees. Public `verify_*` functions check a result against
    the stated constraints, independently of the method that produced it.
 4. **Provenance.** A result records its method, parameters, package
-   version and a fingerprint of its inputs, so that it can be replayed.
+   version, the external engine it relied on, if any, and a fingerprint
+   of its inputs, so that it can be replayed.
 5. **A traceable chain from requirement to result.** Each constraint
    comes from a requirement and keeps its source: source, normalized
    requirement, named constraint pattern, values, named method, proof.
@@ -143,7 +145,12 @@ and the resulting schedule.
 - Integer bounds and supplies give integer optimal flows; float costs are
   compared with an explicit tolerance, never with exact equality.
 - Determinism: the same input gives the same output and the same counters
-  on every machine; randomness only with an explicit seed.
+  on every machine; randomness only with an explicit seed. A method backed
+  by an external engine (SciPy, HiGHS) gives the same output with the same
+  engine (its version, the operating system and the processor
+  architecture, recorded in the result); its status, its optimal value and
+  its certificates of infeasibility or unboundedness never depend on the
+  engine.
 - The method registries are closed until 1.0: a new method comes with its
   reference, its complexity, its guarantee and its place in the
   conformity suite.

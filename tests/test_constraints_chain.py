@@ -13,12 +13,14 @@ the provenance; no value is computed in the test."""
 from __future__ import annotations
 
 import copy
+import dataclasses
 import enum
 import json
 import math
 import pickle
 import random
 import re
+import sys
 from collections.abc import Mapping
 
 import numpy as np
@@ -76,7 +78,7 @@ from protee.constraints import (
 )
 from protee.flow import FlowProblem
 from protee.graph import Digraph
-from protee.paths import dijkstra
+from protee.paths import dijkstra, dijkstra_csgraph
 from protee.results import Status
 
 S = RequirementStatus
@@ -341,8 +343,9 @@ def test_full_chain_from_the_text_to_a_verified_route(seed: int) -> None:
         "objective 'duration', chosen: the fastest route was asked for; "
         "optimal (duration), checked by Bellman-Ford"
     )
-    # A1: a solver that times the arcs at their own speed is caught: every
-    # speed limit of the network is above the cap of its kind.
+    # The status comes from verification, which catches a solver that times
+    # the arcs at their own speed: every speed limit of the network is above
+    # the cap of its kind.
     free = [x / v for x, v in zip(length, limit, strict=True)]
     forgot = dijkstra(graph, free, s, t).path(t)
     assert forgot is not None
@@ -546,7 +549,8 @@ def test_a_known_load_at_the_top_decides_the_category_of_a_partial_convoy() -> N
 
 
 def test_chosen_objective_needs_a_justification() -> None:
-    # A12: a chosen objective without its justification is refused.
+    # The objective is declared, prescribed or chosen: a chosen objective
+    # without its justification is refused.
     with pytest.raises(ValueError, match="needs a justification"):
         chain_inputs(justification=None)
 
@@ -629,6 +633,42 @@ def test_flow_objective_is_checked_exactly_on_int_costs() -> None:
     rounded = FlowProblem(ring, upper=(1, 1, 1), cost=(k, k, -1 - 2 * k))
     cycle = "an improving cycle of 3 arcs exists (cost -1)"
     assert check(rounded, (0, 0, 0)) == (S.NOT_APPLIED, cycle)
+
+
+def test_flow_objective_refuses_float_costs_that_would_hide_a_cycle() -> None:
+    # A ring of 100 arcs at -1e306, without upper bounds: the empty flow
+    # is not optimal. Bellman-Ford's distances reached -inf after two
+    # passes, where -inf + w < -inf no longer holds: the improving cycle
+    # was hidden, and the objective declared applied. Such costs are
+    # refused, by the rule of the flow methods.
+    reqs = RequirementSet((OBJECTIVE,), (Parameter("route_criterion"),), (PLANNER,))
+    length = Value("length", PLANNER_SRC, Origin.STATEMENT)
+    values = resolve_values(
+        [ValueSet("planner", "1", {"route_criterion": length})], reqs
+    )
+
+    def check(problem: FlowProblem) -> tuple[object, str]:
+        m = problem.graph.m
+        data = ArcData(m, ())
+        found = verify_flow((0,) * m, reqs, problem, data, values, criterion="length")
+        return found["OBJ"].status, found["OBJ"].reason
+
+    ring = Digraph.from_arcs(100, [(v, (v + 1) % 100) for v in range(100)])
+    limit = r"16 \(n \+ 1\) \(m \+ n\) times the largest absolute cost"
+    with pytest.raises(ValueError, match=limit):
+        check(FlowProblem(ring, cost=(-1e306,) * 100))
+    # Int costs of the same size are exact: the cycle is found.
+    status, reason = check(FlowProblem(ring, cost=(-(10**306),) * 100))
+    assert status is S.NOT_APPLIED
+    assert reason == "an improving cycle of 100 arcs exists (cost -1e+308)"
+    # Just within the limit, the float sums are safe: the cycle is found.
+    square = Digraph.from_arcs(4, [(v, (v + 1) % 4) for v in range(4)])
+    largest = sys.float_info.max / (16 * 5 * 8)
+    status, reason = check(FlowProblem(square, cost=(-0.99 * largest,) * 4))
+    assert status is S.NOT_APPLIED
+    assert reason.startswith("an improving cycle of 4 arcs exists")
+    with pytest.raises(ValueError, match=limit):
+        check(FlowProblem(square, cost=(-1.01 * largest,) * 4))
 
 
 TOML = """
@@ -729,7 +769,8 @@ def test_toml_value_not_applicable_and_description_sheets() -> None:
 
 
 def test_fingerprint_is_canonical_and_sensitive() -> None:
-    # A11: same input, same fingerprint; a modified input changes it.
+    # A result is reused by its fingerprint: same input, same fingerprint;
+    # a modified input changes it.
     a = random_case(1).data()
     assert fingerprint(a) == fingerprint(random_case(1).data())
     assert fingerprint(a) != fingerprint(random_case(2).data())
@@ -754,15 +795,20 @@ def test_fingerprint_is_canonical_and_sensitive() -> None:
         None,
     )
     assert fingerprint(Shade.DARK) == fingerprint(2)
-    assert fingerprint(np.arange(3, dtype=np.int8)) != fingerprint(
+    # An array counts by its values, not by its dtype: ints of any width
+    # are the same ints, but not the floats of the same values.
+    assert fingerprint(np.arange(3, dtype=np.int8)) == fingerprint(
         np.arange(3, dtype=np.int16)
     )
+    assert fingerprint(np.arange(3)) == fingerprint([0, 1, 2])
+    assert fingerprint(np.arange(3)) != fingerprint(np.arange(3.0))
     with pytest.raises(TypeError, match="no canonical form"):
         fingerprint(object())
 
 
 def test_provenance_keeps_both_values_and_reports_a_different_replay() -> None:
-    # A5 and A11: the discarded value stays in the provenance; a replay
+    # Every value keeps its source, and a result is reused by its
+    # fingerprint: the discarded value stays in the provenance; a replay
     # from the same inputs with another result is reported.
     reqs = requirement_set()
     doctrine = ValueSet(
@@ -871,6 +917,33 @@ def test_provenance_of_a_result_on_the_common_model() -> None:
         record((1, 2))
     with pytest.raises(TypeError, match="needs its method and parameters"):
         record((1, 2), method="dijkstra")
+
+
+def test_provenance_records_the_engine_and_reports_its_change() -> None:
+    # A result backed by SciPy gives its engine to the provenance; another
+    # engine changes the fingerprint of the result, and the change is
+    # reported with it, never as an unexplained result.
+    reqs, values = requirement_set(), resolved()
+    g = Digraph.from_arcs(3, [(0, 1), (1, 2)])
+
+    def record(result: object) -> Provenance:
+        return provenance(inputs={}, requirements=reqs, values=values, result=result)
+
+    backed = dijkstra_csgraph(g, [1, 2], 0)
+    elsewhere = dataclasses.replace(backed, engine="scipy 1.16.1 (linux, x86_64)")
+    p, q = record(backed), record(elsewhere)
+    assert p.engine == backed.engine is not None
+    assert q.engine == "scipy 1.16.1 (linux, x86_64)"
+    assert p.replays(q)
+    assert p.differences(q) == ("engine", "result")
+    assert p.differences(record(backed)) == ()
+    # A method in pure Python, or a result without the common model, has
+    # no engine.
+    assert record(dijkstra(g, [1, 2], 0)).engine is None
+    other = provenance(
+        "dijkstra", {}, inputs={}, requirements=reqs, values=values, result=(1, 2)
+    )
+    assert other.engine is None
 
 
 def test_provenance_keeps_the_edition_and_freezes_its_parameters() -> None:

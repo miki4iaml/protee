@@ -239,7 +239,8 @@ def test_the_group_avoids_the_fords_its_known_members_cannot_cross() -> None:
     )
     assert d.unknown["fording_depth"].names == ("carrier-c",)
     assert d["crossing_width"].value == 3.6
-    # A1: a1 is deeper than truck-b fords, whatever the depth of carrier-c;
+    # A partial envelope fails where its known members fail for certain:
+    # a1 is deeper than truck-b fords, whatever the depth of carrier-c;
     # a3 is narrower than carrier-c needs. a4 stays unknown: carrier-c may
     # ford less than the 0.3 m of water of a4.
     view = search.view()
@@ -350,7 +351,7 @@ def test_the_provenance_records_the_derivations_set_aside_too() -> None:
     )
 
 
-# The bound of a partial envelope (A1) ----------------------------------------
+# The bound of a partial envelope ---------------------------------------------
 
 
 def parallel(attribute: Attribute) -> tuple[Digraph, ArcData]:
@@ -723,7 +724,8 @@ def test_a_bound_class_counts_in_the_strictest_of_a_group() -> None:
         "by X (at least as strict as '2', classify_by_thresholds of classes "
         "(1))); 1 member without a value: X"
     )
-    # A bound at the last label decides the group (DD9).
+    # A bound at the last label decides the group: the unknown does not
+    # propagate where the known values decide already.
     w = classify(sheet("sheet-W", mass=30.0), characteristics=[MASS]).values
     top = Group(
         "T",
@@ -745,7 +747,7 @@ def test_a_bound_class_counts_in_the_strictest_of_a_group() -> None:
 
 def _bounded_at_top() -> ValueSet:
     """A category to be set, at least as strict as the last one: by hand,
-    since a classification decides it already (DD9)."""
+    since a classification decides it already."""
     trace = Derivation(
         "aggregate",
         "strictest",

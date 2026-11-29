@@ -376,7 +376,8 @@ def classify_by_thresholds(
         reached = lows | ranks
         top = max(reached.values())
         fixers = tuple(name for name, rank in reached.items() if rank == top)
-        # DD9: the highest rank of the scale decides despite unknowns.
+        # The unknown does not propagate where the known values decide
+        # already: the highest rank of the scale decides despite unknowns.
         decided = (
             not pending
             or policy.rule is not UnknownRule.PROPAGATE

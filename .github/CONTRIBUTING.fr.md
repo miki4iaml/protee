@@ -210,7 +210,12 @@ que dans `pyproject.toml`, et lue par `importlib.metadata`. Suivre ces
      `[x.y.z] - date`, qui commence par ce qu'apporte la version : elle
      devient les notes de la release ;
    - `README.md` et `README.fr.md` mis à jour pour la version
-     (installation depuis PyPI, extras).
+     (installation depuis PyPI, extras) ;
+   - les changements listés dans
+     [`docs/security-and-compliance.md`](../docs/security-and-compliance.md),
+     section *When this page changes* (page en anglais), confrontés à la
+     version (sa section de `CHANGELOG.md`, la différence depuis le tag
+     précédent) : la page n'est mise à jour que si l'un d'eux s'applique.
 2. Une pull request `develop` → `main`, fusionnée par un commit de
    fusion : la seule exception au squash, pour que `main` garde
    l'historique exact de `develop`.
@@ -251,7 +256,9 @@ que dans `pyproject.toml`, et lue par `importlib.metadata`. Suivre ces
   "import protee.viz, pint"`, puis de même avec `3.14`.
   `--refresh-package protee` fait relire l'index à uv : juste après une
   publication, son cache peut garder l'ancien index, sans la nouvelle
-  version (constaté pour la 0.3.0).
+  version (constaté pour la 0.3.0). PyPI lui-même peut demander une
+  minute de plus : si la nouvelle version reste introuvable, attendre,
+  puis relancer la commande (constaté pour la 0.4.0).
 - Conclure d'après PyPI, pas d'après l'état qu'affiche GitHub : un job
   peut sembler encore en attente quand PyPI a déjà les fichiers.
 

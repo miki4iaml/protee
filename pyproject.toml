@@ -1,6 +1,6 @@
 [project]
 name = "protee"
-version = "0.4.0"
+version = "0.5.0"
 description = "Proteus: graph and operations research algorithms whose methods are chosen explicitly, compared, and backed by certificates and diagnostics"
 readme = "README.md"
 authors = [
@@ -79,6 +79,8 @@ dev = [
     "pygraphviz>=2.0",
     "pytest>=9.1.1",
     "ruff>=0.16.9",
+    # SciPy ships no type hints: its stubs, by the SciPy project.
+    "scipy-stubs>=1.18.1.1",
     "zizmor>=1.30.1",
 ]
 
@@ -107,7 +109,11 @@ minversion = "9.0"
 testpaths = ["tests"]
 strict = true
 filterwarnings = ["error"]
-addopts = ["-ra", "--showlocals"]
+# The tests at scale run locally only: a later -m on the command line wins.
+addopts = ["-ra", "--showlocals", "-m", "not scale"]
+markers = [
+    "scale: tests on the generated graph of 577,019 arcs, run locally with -m scale",
+]
 log_level = "INFO"
 
 [tool.coverage.run]
@@ -141,6 +147,8 @@ required-imports = ["from __future__ import annotations"]
 # The hooks are command-line tools: printing is their output. They are
 # shared with other repositories and keep their own imports.
 "scripts/**" = ["T20", "I002"]
+# The measures at scale print their table.
+"tests/measure_scale.py" = ["T20"]
 
 [tool.codespell]
 skip = "*.fr.md,uv.lock,src/protee/_assets/*.js"

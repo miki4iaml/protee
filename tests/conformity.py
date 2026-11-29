@@ -13,8 +13,8 @@ computation independent of the method.
   its function;
 - :func:`check_core`: the common fields, the rules of the status and of the
   guarantee, determinism (same result, counters and fingerprint on a second
-  run), and the result as a value (it pickles, copies and hashes, and its
-  docstring names its counters).
+  run), the engine outside the fingerprint, and the result as a value (it
+  pickles, copies and hashes, and its docstring names its counters).
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from protee.results import (
 )
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_ENGINE = re.compile(r"[a-z]+ [0-9][^ ]* \([a-z0-9]+, [a-z0-9_]+\)")
 
 
 def check_registry(infos: Sequence[MethodInfo]) -> None:
@@ -115,6 +116,13 @@ def check_core(
     if info.guarantee.kind is GuaranteeKind.EXACT:
         assert result.status is not Status.FEASIBLE
     assert _SHA256.fullmatch(result.inputs)
+    # The engine of a method backed by one: a name, a version, the
+    # operating system and the processor architecture, part of the result
+    # as a value, outside the fingerprint of the inputs.
+    assert result.engine is None or _ENGINE.fullmatch(result.engine), result.engine
+    elsewhere = dataclasses.replace(result, engine="other 0.0 (any, any)")
+    assert elsewhere != result
+    assert elsewhere.inputs == result.inputs
     check_value(result)
     again = run()
     # Pickled before its fingerprint is read, it computes the same one.

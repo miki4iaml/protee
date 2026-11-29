@@ -8,6 +8,181 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
+Methods for large networks. Named methods backed by SciPy stand beside the methods in
+pure Python, with the same parameters and results: `dijkstra_csgraph`,
+`max_flow(method="dinic_csgraph")`, `successive_shortest_paths_csgraph` for minimum cost
+flows and disjoint paths, and `highs`, the linear program solved by HiGHS, as a reference.
+Each states its domain and refuses what it would compute wrongly; every answer of SciPy is
+checked, and the result records the engine. On a road-like graph of 577,019 arcs, three
+disjoint paths take about 2.5 s instead of 6.3 s. The assignment problem joins, with an
+exact method, the network simplex and a greedy rule side by side, and `basis_optimality`
+tells, for many cost vectors at once, whether an optimal basis stays optimal. NumPy inputs
+are read exactly, and float costs too large for safe sums are refused. Measurements and
+the domain of each method in [docs/scale.md](docs/scale.md).
+
+### Added
+
+- `protee.flow.assignment` and `prepare_assignment`: the assignment problem, each row to one
+  column, on a rectangular cost matrix (`math.inf` for a forbidden pair), with an optional
+  capacity per column. Three named methods: `jonker_volgenant` (SciPy's
+  `linear_sum_assignment`, columns repeated by their capacity, its answer checked: each row
+  once, no forbidden pair, no column beyond its capacity; its domain, stated in the
+  registry: int costs with 2 (r + c') max|c| below 2**53, or floats, an int among them at
+  most 2**53 in absolute value; beyond, a `ValueError` points to `network_simplex`, or is
+  its own refusal when it refuses the same costs),
+  `network_simplex` (protee's flow, exact on ints of any size, warm start for new costs) and
+  `greedy` (a named rule, rows in order, with a lower bound and its gap). The
+  exact methods return dual values; an infeasible problem returns a `HallSet`, rows whose
+  admitted columns hold fewer places than they are. Result type `Assignment`.
+- `protee.results.HallSet`: the certificate of an infeasible assignment (Hall, 1935).
+- `protee.flow.diagnostics.basis_optimality`: for many cost vectors at once (array
+  operations on the optimal spanning tree of a prepared `network_simplex`), whether the
+  optimal basis stays optimal, the arcs that break it, and, when it stays optimal, the
+  objective and the potentials that prove it; no pivot. A basis that breaks may still carry
+  an optimal flow when it is degenerate, and the answer depends on the basis the last solve
+  kept. For life-cycle profiles: which weightings keep the same optimal profile.
+- `protee.paths.dijkstra_csgraph`: Dijkstra by SciPy (`scipy.sparse.csgraph`), named beside
+  the pure-Python `dijkstra`, with the same parameters and result (`ShortestPaths`). Its
+  domain, stated in the registry and decided over the arcs not excluded, as `dijkstra`
+  decides it: int weights whose sum stays below 2**53 (exact, int distances; ints are read
+  one by one, never promoted to floats as NumPy promotes `[1, 2**63 + 1]`), or weights that
+  hold a float, read as floats, every int among them at most 2**53 (the distances of
+  `dijkstra` on the same floats). Fractions, decimals, larger sums and larger ints among
+  floats are refused with a `ValueError` that points to `dijkstra`, and only for weights
+  that `dijkstra` accepts (a weight that is no real number raises a `TypeError`, as from
+  `dijkstra`; a decimal does not mix with floats or fractions, in `dijkstra` either).
+  Every distance is final, even with a target. protee checks SciPy's distances
+  (every source at 0, no arc reaches its head below its distance, every node reached has a
+  path of tight arcs; otherwise a `RuntimeError`, never a wrong result) and rebuilds the
+  shortest path tree from them (tight arcs, breadth first, smallest arc index): the same
+  whatever the engine. Its counters (`csgraph_calls`, `csr_arcs`, `reached_nodes`,
+  `tight_arcs`) count protee's work around SciPy and do not compare with those of
+  `dijkstra`.
+- `max_flow(method="dinic_csgraph")` and `check_feasibility(method="dinic_csgraph")`:
+  Dinic's algorithm by SciPy (`scipy.sparse.csgraph.maximum_flow`), named beside the
+  pure-Python `dinic`. SciPy sums the capacities of parallel arcs by pair of nodes; protee
+  shares the flow of each pair among its arcs by increasing index, recomputes the minimum
+  cut on the residual network, and checks that the flow is conserved and that the cut has
+  its value: an inconsistent answer of SciPy raises a `RuntimeError`, never a wrong
+  result. The value and the cut are those of `dinic`. Its domain, stated in the registry:
+  between two nodes, the capacities in both directions sum to at most 2**31 - 1 (an arc
+  without capacity standing for the capacity of a cut); beyond, SciPy computes in 32-bit
+  ints without a check and returns a zero or a wrong flow without error, so larger sums are
+  refused with a `ValueError` that points to `dinic`, exact on ints of any size. For the
+  feasibility check, the same rule applies once the lower bounds are removed, to each
+  supply and demand as well. Its counters (`csgraph_calls`, `node_pairs`, `reached_nodes`)
+  count protee's work around SciPy.
+- `successive_shortest_paths_csgraph`, a minimum cost flow method (`solve`, `prepare`,
+  `disjoint_paths`, and the diagnostics that take a flow method), named beside the
+  pure-Python `successive_shortest_paths`: the same algorithm, each Dijkstra run on the
+  reduced costs by SciPy (`scipy.sparse.csgraph.dijkstra`). Each augmenting path is that of
+  the canonical shortest path tree of the distances (as for `dijkstra_csgraph`, distances
+  checked), to the target of least distance, then of least index: the flow and the
+  potentials are the same whatever the engine, and are checked against each other at the
+  end (complementary slackness, exactly on ints); an inconsistent answer of SciPy raises a
+  `RuntimeError`, never a wrong result. Its domain, stated in the registry: int costs whose
+  absolute sum, times 3, is below 2**53 (exact), or floats, an int among them at most 2**53
+  in absolute value; capacities and absolute supplies of the standard form summing below
+  2**62; beyond, a `ValueError` points to `successive_shortest_paths`. An unbounded problem
+  is found before, exactly, as for every method. Counters `augmentations` and
+  `csgraph_calls`.
+- The maximum flow that supports a minimum cost flow method follows its family: for a method
+  backed by SciPy, `dinic_csgraph` finds the cut of an infeasible problem
+  (`Prepared.feasibility`) and counts the disjoint paths (`disjoint_paths`, counters
+  `max_flow_csgraph_calls`, `max_flow_node_pairs`, `max_flow_reached_nodes`), with `dinic`
+  beyond its domain; `dinic` for the methods in pure Python, as before. The results of such
+  a method, of `disjoint_paths` and of the diagnostics that run it record SciPy as their
+  `engine`.
+- `"highs"`, a minimum cost flow method (`solve`, `prepare`, `disjoint_paths`, and the
+  diagnostics that take a flow method): the linear program on the node-arc incidence
+  matrix, solved by the dual simplex of HiGHS through `scipy.optimize.linprog`, a reference
+  linear program beside the network methods, slow on large networks. protee rounds the
+  basic flow and checks every bound and conservation constraint exactly; the potentials are
+  the duals of the conservation constraints, rounded and checked exactly by complementary
+  slackness for int costs, within the tolerance of the float methods for float costs (which
+  HiGHS reads divided by a power of two, with a tighter dual tolerance than its default). An
+  answer that fails a check raises a `RuntimeError`, never a wrong result. Improving cycles
+  and violated cuts keep their certificates, found by protee (the cut and the count of
+  disjoint paths by `dinic_csgraph`, or `dinic` beyond its domain). Its domain, stated in
+  the registry: absolute bounds and supplies summing below 2**53, and so int costs, or
+  float costs, an int among them at most 2**53 in absolute value; larger ones are refused
+  with a `ValueError` that points to `network_simplex`. With several optima, the flow and
+  the potentials may change with the version of SciPy, its build, the operating system or
+  the processor architecture. Counters `lp_solves`, `lp_rows`, `lp_columns`,
+  `lp_nonzeros`.
+- `ResultCore.engine`: the external engine of a method backed by one, with its version, the
+  operating system and the processor architecture of the process (`"scipy 1.18.1 (win32,
+  amd64)"`), not its build; `None` for the methods in pure Python. Such a method gives the
+  same result on the same inputs with the same installation of its engine: its status, its
+  optimal value and its certificates of infeasibility and unboundedness never depend on the
+  engine, a solution among several optima and its dual values may. The engine is part of the result, not of
+  the fingerprint of its inputs.
+- `docs/scale.md`: the named methods for large networks, in pure Python and backed by SciPy
+  side by side, with the domain, the guarantee and the determinism of each and when to
+  choose it, what stays out of reach at scale, and dated measurements on a generated
+  road-like graph of 577,019 arcs; the README and `docs/results.md` link to it. The check of
+  a published version (CONTRIBUTING, *Releasing*) waits and retries when PyPI does not yet
+  serve the new version.
+
+### Changed
+
+- The fingerprint of a result (`protee.constraints.Provenance.result`) covers the new field
+  `engine`: it changes for every result. `Provenance` records the engine of a result built
+  on `ResultCore` (new field `engine`), and `Provenance.differences` reports a change of
+  engine, which also changes the fingerprint of the result.
+- Fingerprints: a NumPy array of one dimension counts as the list of its values, whatever
+  its dtype or byte order, and is hashed from its bytes; an array of more dimensions counts
+  by its shape and its values. The fingerprint of an array changes (it included the dtype:
+  an `int8` and an `int64` array of the same values now share it); an array of complex
+  numbers, `longdouble`, bytes or structured values raises a `TypeError`, as its items do.
+- `FlowProblem`: a sequence given must have one value per arc (per node for the supplies);
+  an empty sequence, which meant the default, is refused unless the graph has no arc. An
+  omitted argument, or `None`, keeps its default.
+- `FlowProblem.with_cost` checks the new costs and the sense only, not the bounds and the
+  supplies again: each new cost vector of a prepared problem takes time linear in the
+  number of arcs. `flow_ranges` and `unattainable_bounds` build no result for each of their
+  solves, and the registry states that `flow_ranges` makes Θ(m) solves, for small and
+  medium problems.
+- `protee.structure`: the docstrings of `interior_nodes`, `degree2_paths` and
+  `contract_paths` state the rule of the contraction, which is unchanged. In `"two_way"`
+  mode, a node where a one-way and a two-way link meet is a branch vertex (the former
+  wording also fitted such a node); in `"series"` mode, a dead end becomes a loop; loops
+  are kept. The paths are maximal for the interior nodes of the graph given: in
+  `"two_way"` mode, contracting the result again may contract more.
+- `docs/security-and-compliance.md` describes the process, not the inventory of a version:
+  it points to the artifacts that hold the facts of each version (`pyproject.toml`,
+  `uv.lock`, the attested SBOM and provenance, `CHANGELOG.md`, the Zenodo concept DOI, the
+  CI runs), lists the changes that call for an update of the page, which the release
+  procedure (CONTRIBUTING, *Releasing*) checks for each version, and describes the methods
+  backed by SciPy: what runs (`scipy.sparse.csgraph`, `linear_sum_assignment`, and HiGHS,
+  under the MIT licence, through `linprog`), the engine their results record, and the
+  defects of SciPy that protee guards.
+
+### Fixed
+
+- The shortest path and route functions added NumPy integer weights as NumPy integers,
+  which wrap around beyond 2**63. NumPy weights and reliabilities, and the bounds, costs,
+  supplies and flows of `FlowProblem`, are now read as the Python numbers of the same
+  values (`FlowProblem` refused NumPy arrays, "truth value ambiguous"); so are the
+  capacities of `max_flow`, which refused NumPy integers ("must be a non-negative
+  integer"). A NumPy integer given as `source` is one node, not a collection of nodes.
+- The shortest path and route functions accepted NumPy complex weights and reliabilities,
+  with a `ComplexWarning` only, and returned complex distances or probabilities, while they
+  refused a Python complex. A NumPy complex number is now read as the Python complex of
+  the same value, and refused with a `TypeError` as a Python complex is.
+- `FlowProblem.with_cost(())` gave zero costs; it is refused.
+- With float costs near the float maximum, an unbounded minimum cost flow problem could
+  come out optimal (Bellman-Ford's distances overflowed to `-inf` and hid the improving
+  cycle), and the network simplex could return a wrong flow (its big-M overflowed). The
+  minimum cost flow methods now refuse, with a `ValueError`, float costs for which
+  16 (n + 1)(m + n) times the largest absolute cost is beyond the float range; int costs
+  stay exact and unchecked. `verify_flow` could likewise miss the improving cycle of a
+  flow and declare its objective applied; it refuses such costs by the same rule.
+  `FlowProblem.objective` raises a `ValueError` instead of returning `inf` when float costs
+  times the flow overflow.
+
 ## [0.4.0] - 2026-11-28
 
 From the description of a subject to the values of the requirements. The requirement

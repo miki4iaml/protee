@@ -49,11 +49,24 @@ class FlowResult(ResultCore):
     a method did not do): ``pivots``, ``degenerate_pivots`` and
     ``bound_flips`` for ``network_simplex``; ``cycles_canceled`` and
     ``bellman_ford_runs`` for ``cycle_canceling``; ``augmentations`` and
-    ``dijkstra_runs`` for ``successive_shortest_paths``.
+    ``dijkstra_runs`` for ``successive_shortest_paths``; ``augmentations``
+    and ``csgraph_calls`` for ``successive_shortest_paths_csgraph``, the
+    calls to SciPy (two per augmentation: the distances, then the depths
+    of the canonical tree; one more when the supplies cannot be routed),
+    protee's work around SciPy, not comparable with ``dijkstra_runs``. For
+    ``highs``, the program protee gives HiGHS, not comparable with the
+    others: ``lp_solves`` (1, or 0 when the outcome is found before HiGHS
+    runs, or when the graph has no arc), and its size, 0 without a
+    program: ``lp_rows`` (the nodes), ``lp_columns`` (the arcs) and
+    ``lp_nonzeros`` (the non-zeros of the incidence matrix, two per arc
+    that is not a loop).
 
     ``inputs`` covers the problem (graph, bounds, costs, supplies and
     sense); for a :class:`~protee.constraints.FlowSearch` whose bounds
     conflict, the base problem and the bounds the requirements give.
+    ``engine`` (SciPy, its version, the operating system and the processor
+    architecture, for ``successive_shortest_paths_csgraph`` and ``highs``)
+    is outside it.
     """
 
     objective: Number | None = None

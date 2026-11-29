@@ -11,6 +11,7 @@ once cycles of negative cost and unbounded capacity are ruled out.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -27,6 +28,58 @@ def tolerance_for(costs: Sequence[Number]) -> float:
     if all(isinstance(c, int) for c in costs):
         return 0.0
     return 1e-9 * max(1.0, max((abs(c) for c in costs), default=0.0))
+
+
+def check_float_costs(problem: FlowProblem) -> None:
+    """Refuse float costs too large for the float sums of the methods.
+
+    The rule of the minimum cost flow methods, and of the check of an
+    optimal flow by :func:`protee.constraints.verify_flow`. With ``C`` the
+    largest absolute cost, they sum costs along walks of the networks they
+    build, of at most ``n + 1`` nodes and ``2 (m + n)`` arcs: Bellman-Ford,
+    on the arcs without upper bound and on the residual network, sums walks
+    of up to ``2 n m`` arcs; the network
+    simplex gives its ``n`` artificial arcs the cost ``(C + 1) (n + 1)``
+    and its potentials and reduced costs are sums of at most ``n`` such
+    costs; the potentials of successive shortest paths stay within ``n**2
+    C``. ``16 (n + 1) (m + n) C`` bounds every such sum: within the float
+    range, no sum overflows. A sum that overflowed would hide a negative
+    cycle (a distance at ``-inf`` improves no more) or turn reduced costs
+    into NaN, and give a wrong status or flow. Int costs sum exactly,
+    whatever their size: they are not checked.
+
+    Raises
+    ------
+    ValueError
+        If the costs hold a float and ``16 (n + 1) (m + n)`` times the
+        largest absolute cost is beyond the float range.
+    """
+    check_float_bound(problem.cost, problem.graph.n, problem.graph.m)
+
+
+def check_float_bound(cost: Sequence[Number], n: int, m: int) -> None:
+    """:func:`check_float_costs` of the costs ``cost`` of a network of
+    ``n`` nodes and ``m`` arcs, before it is built: the refusal of the
+    network simplex of an assignment, which
+    :func:`~protee.flow._assignment.jonker_volgenant_refusal` applies before
+    it points to that method.
+
+    Raises
+    ------
+    ValueError
+        If the costs hold a float and ``16 (n + 1) (m + n)`` times the
+        largest absolute cost is beyond the float range.
+    """
+    if all(isinstance(c, int) for c in cost):
+        return
+    largest = max(abs(c) for c in cost)
+    if 16 * (n + 1) * (m + n) * largest > sys.float_info.max:
+        raise ValueError(
+            "the float costs are too large for the flow computations: "
+            f"16 (n + 1) (m + n) times the largest absolute cost, {largest!r}, "
+            f"is beyond the float range (n = {n} nodes, m = {m} arcs), and a "
+            "float sum could overflow; int costs are exact, whatever their size"
+        )
 
 
 @dataclass(slots=True)
@@ -117,7 +170,11 @@ class UnboundedCheck:
         )
 
     def cycle(self, cost: Sequence[Number]) -> NegativeCycle | None:
-        """An improving cycle for ``cost`` (minimization form), or ``None``."""
+        """An improving cycle for ``cost`` (minimization form), or ``None``.
+
+        The costs are those of a problem that :func:`check_float_costs`
+        accepts: no float sum of Bellman-Ford overflows.
+        """
         if not self.keep:
             return None
         weight = [cost[a] for a in self.keep]

@@ -6,6 +6,10 @@
 Named methods, chosen explicitly by the caller (see :func:`methods`):
 
 - :func:`dijkstra`, for non-negative arc weights;
+- :func:`dijkstra_csgraph`, the same algorithm by SciPy
+  (``scipy.sparse.csgraph``, compiled), for non-negative weights in its
+  domain: ints whose sum stays below ``2**53``, or floats (an int among
+  them at most ``2**53``);
 - :func:`bellman_ford`, for any weights: the status is ``unbounded``, with
   a :class:`NegativeCycle`, when a cycle of negative weight is reachable
   from the sources;
@@ -26,12 +30,14 @@ from __future__ import annotations
 
 import heapq
 import math
+import operator
 import sys
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import NamedTuple
 
+from protee._numbers import python_numbers, python_vectors
 from protee.graph import Digraph
 from protee.results import (
     Guarantee,
@@ -50,6 +56,7 @@ __all__ = [
     "ShortestPaths",
     "bellman_ford",
     "dijkstra",
+    "dijkstra_csgraph",
     "lexicographic_dijkstra",
     "methods",
 ]
@@ -70,6 +77,25 @@ _METHODS: Mapping[str, MethodInfo] = MappingProxyType(
             ),
             complexity="O((n + m) log n)",
             reference="Dijkstra (1959)",
+        ),
+        "dijkstra_csgraph": MethodInfo(
+            name="dijkstra_csgraph",
+            problem="shortest_paths",
+            summary="Dijkstra by SciPy (scipy.sparse.csgraph, compiled), for "
+            "non-negative weights computed in floats; protee rebuilds the shortest "
+            "path tree from the distances: tight arcs, breadth first, smallest arc "
+            "index.",
+            guarantee=Guarantee(
+                GuaranteeKind.EXACT,
+                "exact distances, all final, and a canonical shortest path tree "
+                "from the sources, the weights of the arcs not excluded deciding: "
+                "exact on ints summing below 2**53; on weights that hold a float, "
+                "read as floats, every int among them at most 2**53, the "
+                "distances of dijkstra on the same floats; other numbers refused",
+            ),
+            complexity="O((n + m) log n)",
+            reference="Dijkstra (1959); SciPy, scipy.sparse.csgraph.dijkstra "
+            "(Virtanen et al., Nature Methods 17, 2020)",
         ),
         "bellman_ford": MethodInfo(
             name="bellman_ford",
@@ -120,7 +146,8 @@ def methods(problem: str | None = None) -> tuple[MethodInfo, ...]:
     Parameters
     ----------
     problem : str, optional
-        ``"shortest_paths"`` (``dijkstra``, ``bellman_ford``) or
+        ``"shortest_paths"`` (``dijkstra``, ``dijkstra_csgraph``,
+        ``bellman_ford``) or
         ``"lexicographic_shortest_paths"`` (``lexicographic_dijkstra``);
         every method of the module by default.
 
@@ -176,17 +203,27 @@ class ShortestPaths(ResultCore):
 
     Notes
     -----
-    ``optimal``: the distances are exact; with a target, those of the
-    target and of the nodes settled before it, the others being
-    provisional (at least the true distance). ``unbounded``
+    ``optimal``: the distances are exact; with a target, for
+    :func:`dijkstra`, those of the target and of the nodes settled before
+    it, the others being provisional (at least the true distance); for
+    :func:`dijkstra_csgraph`, all of them. ``unbounded``
     (:func:`bellman_ford` only): the certificate is a
     :class:`NegativeCycle`; a node that no negative cycle reaches keeps
     its exact distance and shortest path.
 
     ``counters``: ``settled_nodes`` and ``scanned_arcs`` for
-    :func:`dijkstra`, ``passes`` for :func:`bellman_ford`. ``inputs``
-    covers the graph, the weights and the sources, with the target and
-    the excluded arcs for :func:`dijkstra`.
+    :func:`dijkstra`, ``passes`` for :func:`bellman_ford`. For
+    :func:`dijkstra_csgraph`, the work of protee around SciPy, not
+    comparable with the counters of :func:`dijkstra`: ``csgraph_calls``
+    (calls to SciPy: 2, the distances then the depths of the tree),
+    ``csr_arcs`` (the arcs given to SciPy, those not excluded),
+    ``reached_nodes`` (at a finite distance, the sources included) and
+    ``tight_arcs`` (the arcs on a shortest path, see
+    :func:`dijkstra_csgraph`). ``inputs`` covers the graph, the weights
+    and the sources, with the target and the excluded arcs for
+    :func:`dijkstra` and :func:`dijkstra_csgraph`; ``engine`` (SciPy, its
+    version, the operating system and the processor architecture, for
+    :func:`dijkstra_csgraph`) is outside it.
     """
 
     sources: tuple[int, ...]
@@ -268,7 +305,12 @@ def _node(graph: Digraph, v: int, what: str) -> int:
 
 
 def _source_nodes(graph: Digraph, source: int | Iterable[int]) -> tuple[int, ...]:
-    found = (source,) if isinstance(source, int) else tuple(dict.fromkeys(source))
+    """The sources as Python ints, each once, in the order given: one
+    integer (a NumPy integer included) or an iterable of integers."""
+    if isinstance(source, Iterable):
+        found = tuple(dict.fromkeys(map(operator.index, source)))
+    else:
+        found = (operator.index(source),)
     for s in found:
         _node(graph, s, "source")
     return found
@@ -371,7 +413,7 @@ def _vectors(
     use."""
     if len(weight) != graph.m:
         raise ValueError(f"expected {graph.m} weight vectors, got {len(weight)}")
-    vectors = tuple(tuple(w) for w in weight)
+    vectors = python_vectors(weight)
     size = len(vectors[0]) if vectors else 1
     for a, w in enumerate(vectors):
         if len(w) != size or size == 0:
@@ -644,7 +686,8 @@ def dijkstra(
     weight : sequence of int or float
         One non-negative weight per arc.
     source : int or iterable of int
-        One source, or several sources all at distance 0.
+        One source, or several sources all at distance 0. A NumPy integer
+        is one source.
     target : int, optional
         Stop as soon as the distance of ``target`` is final. Nodes not yet
         settled then keep a provisional distance, at least the true one.
@@ -671,8 +714,11 @@ def dijkstra(
     Notes
     -----
     Complexity :math:`O((n + m) \\log n)`. A distance adds the weights
-    along its path from left to right.
+    along its path from left to right. NumPy weights (an array, or NumPy
+    numbers in a sequence) are read as the Python numbers of the same
+    values: an integer sum never wraps around.
     """
+    weight = python_numbers(weight)
     skip = _skip(graph, excluded)
     _check_nonnegative(graph, weight, skip)
     sources = _source_nodes(graph, source)
@@ -689,6 +735,156 @@ def dijkstra(
         predecessor=tuple(run.predecessor),
         _tails=graph.tails,
         _sources=(graph, tuple(weight), sources, target, frozenset(excluded)),
+    )
+
+
+def dijkstra_csgraph(
+    graph: Digraph,
+    weight: Sequence[Number],
+    source: int | Iterable[int],
+    target: int | None = None,
+    *,
+    excluded: Collection[int] = (),
+) -> ShortestPaths:
+    """Shortest paths with non-negative weights, by SciPy's Dijkstra.
+
+    The same parameters and result as :func:`dijkstra`: only the name of
+    the method changes. SciPy (``scipy.sparse.csgraph.dijkstra``, compiled)
+    computes the distances in 64-bit floats; protee checks the domain
+    before, checks the distances after, and rebuilds the shortest path
+    tree from them.
+
+    Parameters
+    ----------
+    graph : Digraph
+    weight : sequence of int or float
+        One non-negative weight per arc. Over the arcs not excluded, the
+        domain: ints (booleans included) whose sum stays below ``2**53``;
+        or weights that hold a float, every int among them at most
+        ``2**53``. The weight of an excluded arc, never read, only needs
+        what :func:`dijkstra` needs: a real number, non-negative and
+        finite (a fraction or a decimal included). A NumPy array of one
+        dimension is accepted, as a list is; NumPy numbers are read as the
+        Python numbers of the same values.
+    source : int or iterable of int
+        One source, or several sources all at distance 0.
+    target : int, optional
+        Accepted so that the two methods take the same arguments, and part
+        of the inputs; SciPy does not stop at a target, so every distance
+        is final.
+    excluded : collection of int, optional
+        Arcs to ignore, as if they were removed from the graph.
+
+    Returns
+    -------
+    ShortestPaths
+        Status ``optimal``, every distance final. Distances are ints for
+        int weights, floats otherwise. Counters: ``csgraph_calls``,
+        ``csr_arcs``, ``reached_nodes``, ``tight_arcs``
+        (:class:`ShortestPaths`), which count the work of protee around
+        SciPy and do not compare with those of :func:`dijkstra`. ``engine``:
+        ``"scipy"``, its version, the operating system and the processor
+        architecture.
+
+    Raises
+    ------
+    ValueError
+        As :func:`dijkstra`, and checked first: a weight negative or not
+        finite, weights of the arcs not excluded, one of them not an int,
+        whose absolute sum is beyond the float range, a source, the target
+        or an excluded arc that does not exist; and weights that are not
+        one value per arc in one dimension. Then for weights outside the
+        domain, which :func:`dijkstra` accepts and reads as given, with a
+        message that names the first such weight, or the sum, and points
+        to :func:`dijkstra`, all on the arcs not excluded: a
+        ``fractions.Fraction``, a ``decimal.Decimal``, a
+        ``numpy.longdouble``; int weights that sum to ``2**53`` or more; an
+        int beyond ``2**53`` among weights that hold a float. A
+        ``decimal.Decimal`` does not mix with floats or fractions, in
+        :func:`dijkstra` either: a ``TypeError`` when a path adds them.
+    TypeError
+        If a weight is not a real number (a string, a complex number,
+        NumPy's included), as :func:`dijkstra`.
+    RuntimeError
+        If SciPy's distances are not the shortest ones: never expected,
+        never a wrong result.
+
+    Notes
+    -----
+    Complexity :math:`O((n + m) \\log n)`, for SciPy's Dijkstra with a
+    binary heap and the second, unweighted search of the tree, plus
+    :math:`O(n + m)` for the checks and the arrays.
+
+    **Domain.** On int weights summing below ``2**53``, every sum SciPy
+    computes along a path is exact: the distances are those of
+    :func:`dijkstra`, as ints. On floats, they are the distances of
+    :func:`dijkstra` on the same floats, to the bit: Dijkstra computes the
+    least fixed point of the relaxation, whatever its order. Weights that
+    hold a float on an arc not excluded are read as floats, each int
+    exactly (at most ``2**53``): the distances are those of
+    :func:`dijkstra` on these floats, which may differ from those of
+    :func:`dijkstra` on the weights as given, whose sums of ints stay exact
+    until a float joins them. Ints are read as ints, never as floats,
+    whatever their size: ``[1, 2**63 + 1]`` sums beyond ``2**53``, and is
+    refused. An excluded arc decides nothing: its weight is never read.
+
+    **Check.** SciPy's distances are checked before the tree is built:
+    every source at 0, no distance negative, no arc not excluded reaching
+    its head below its distance (an unreached node counting at ``inf``),
+    and every node at a finite distance with a tight path from a source.
+    Together, they prove them the least fixed point of the relaxation;
+    otherwise a ``RuntimeError``.
+
+    **Canonical tree.** An arc ``a = (u, v)`` not excluded is tight when
+    ``distance[u] + weight[a] == distance[v]``, in floats; the depth of a
+    node is the least number of tight arcs from a source to it. The
+    predecessor of a node is the tight arc of smallest index that comes
+    from a node one level up. Each path of the tree adds its weights from
+    left to right to the distance of its end, as for :func:`dijkstra`;
+    cycles of weight zero, and weights absorbed by a larger one in floats,
+    never close a cycle of the tree. The tree may differ from that of
+    :func:`dijkstra`, never its distances on the same numbers.
+
+    **Determinism.** The tree depends on the distances only, which depend
+    on the inputs only: every field of the result but ``engine`` is the
+    same whatever the engine (its version, its build, the operating
+    system, the processor architecture). ``engine`` names it, outside
+    ``inputs``.
+
+    The array view of the graph is built at the first call, and kept in
+    the graph for the next ones.
+    """
+    from protee import _csgraph
+    from protee._arrays import array_view
+
+    skip = _csgraph.excluded_mask(graph.m, excluded)
+    w = _csgraph.weight_array(weight, graph.m)
+    # The checks of dijkstra first, in its order (the weights, the sources,
+    # the target); the refusal of the domain, which points to it, after.
+    refusal = _csgraph.dijkstra_refusal(w, skip)
+    sources = _source_nodes(graph, source)
+    if target is not None:
+        _node(graph, target, "target")
+    if refusal is not None:
+        raise _csgraph.CsgraphDomainError(refusal)
+    run = _csgraph.shortest_paths(array_view(graph), w, skip, sources)
+    return ShortestPaths(
+        status=Status.OPTIMAL,
+        method="dijkstra_csgraph",
+        guarantee=_METHODS["dijkstra_csgraph"].guarantee,
+        counters=run.counters,
+        engine=_csgraph.ENGINE,
+        sources=sources,
+        distance=tuple(run.distance),
+        predecessor=tuple(run.predecessor),
+        _tails=graph.tails,
+        _sources=(
+            graph,
+            _csgraph.as_given(weight),
+            sources,
+            target,
+            frozenset(excluded),
+        ),
     )
 
 
@@ -738,6 +934,8 @@ def lexicographic_dijkstra(
     Dijkstra's algorithm applies because non-negative vectors form an
     ordered monoid under componentwise addition and lexicographic order.
     Complexity :math:`O(k (n + m) \\log n)` for vectors of length ``k``.
+    NumPy weights (a two-dimensional array, or NumPy numbers in the
+    vectors) are read as the Python numbers of the same values.
     """
     skip = _skip(graph, excluded)
     vectors = _vectors(graph, weight, skip)
@@ -806,8 +1004,10 @@ def bellman_ford(
 
     Notes
     -----
-    Complexity :math:`O(nm)`.
+    Complexity :math:`O(nm)`. NumPy weights are read as the Python
+    numbers of the same values, as for :func:`dijkstra`.
     """
+    weight = python_numbers(weight)
     bound = _check_weights(graph, weight)
     tolerance = float(tolerance)
     if not (math.isfinite(tolerance) and tolerance >= 0):

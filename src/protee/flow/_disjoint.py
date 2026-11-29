@@ -9,8 +9,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from protee.flow._maxflow import _max_flow
-from protee.flow._methods import solve
+from protee.flow._maxflow import _max_flow, supported
+from protee.flow._methods import SUPPORT, engine, solve
 from protee.flow._problem import FlowProblem
 from protee.flow._registry import DISJOINT_PATHS, min_cost_flow_method
 from protee.graph import Digraph
@@ -55,10 +55,19 @@ class DisjointPaths(ResultCore):
     ``counters``: those of the flow method, the same names whatever the
     outcome (``pivots``, ``degenerate_pivots`` and ``bound_flips``, or
     ``cycles_canceled`` and ``bellman_ford_runs``, or ``augmentations``
-    and ``dijkstra_runs``: see :class:`~protee.flow.FlowResult`), plus
-    ``max_flow_augmentations`` and ``max_flow_phases`` of the maximum flow
-    (Dinic) that counts the disjoint paths. ``inputs`` covers the graph,
-    the costs, the source, the target and ``k``.
+    and ``dijkstra_runs``, or ``augmentations`` and ``csgraph_calls``, or
+    ``lp_solves``, ``lp_rows``, ``lp_columns`` and ``lp_nonzeros``: see
+    :class:`~protee.flow.FlowResult`), plus those of the maximum flow that
+    counts the disjoint paths, prefixed by ``max_flow_``. That maximum
+    flow follows the family of the method: Dinic in pure Python for a
+    method in pure Python (``max_flow_augmentations`` and
+    ``max_flow_phases``); SciPy's Dinic, ``dinic_csgraph``, for a method
+    backed by SciPy (``max_flow_csgraph_calls``, ``max_flow_node_pairs``
+    and ``max_flow_reached_nodes``), with ``dinic`` as its fallback beyond
+    its domain (never reached with unit capacities). ``inputs`` covers the
+    graph, the costs, the source, the target and ``k``; ``engine`` (SciPy,
+    its version, the operating system and the processor architecture, for
+    a method backed by SciPy) is outside it.
     """
 
     paths: tuple[tuple[int, ...], ...] = ()
@@ -161,7 +170,22 @@ def disjoint_paths(
     ------
     ValueError
         If a cost is negative, ``k < 1``, the nodes are not distinct, or
-        the method is unknown.
+        the method is unknown. For ``successive_shortest_paths_csgraph``,
+        int costs whose sum, times 3, reaches ``2**53``, with a message
+        that points to ``successive_shortest_paths``, exact on them; for
+        ``highs``, int costs whose absolute sum reaches ``2**53``, pointing
+        to ``network_simplex``. For both, an int beyond ``2**53`` among
+        costs that hold a float, which they read as floats.
+
+    Notes
+    -----
+    The paths of ``successive_shortest_paths_csgraph`` depend on the
+    inputs only, not on the engine (see :func:`~protee.flow.solve`); so do
+    ``max_paths`` and the cut of an infeasible problem, which
+    ``dinic_csgraph`` finds. Those of ``highs``, when several sets of paths
+    have the least cost, may change with the version of SciPy, its build,
+    the operating system or the processor architecture; their cost does
+    not.
     """
     if disjoint not in ("nodes", "arcs"):
         raise ValueError(f"disjoint must be 'nodes' or 'arcs', got {disjoint!r}")
@@ -177,7 +201,10 @@ def disjoint_paths(
     supply[s], supply[t] = k, -k
     problem = FlowProblem(network, upper=(1,) * network.m, cost=weights, supply=supply)
     result = solve(problem, method=method)
-    most, _, _, work = _max_flow(network, (1,) * network.m, s, t, "dinic")
+    unit = (1,) * network.m
+    most, _, _, work = supported(
+        lambda counting: _max_flow(network, unit, s, t, counting), SUPPORT[method]
+    )
     counters = dict(result.counters)
     counters.update({f"max_flow_{name}": v for name, v in work.items()})
     paths: tuple[tuple[int, ...], ...] = ()
@@ -191,6 +218,7 @@ def disjoint_paths(
         guarantee=info.guarantee,
         parameters={"disjoint": disjoint},
         counters=counters,
+        engine=engine(method),
         certificate=result.certificate,
         paths=paths,
         cost=total,

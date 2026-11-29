@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from protee.flow import _maxflow
 from protee.flow._maxflow import MaxFlowMethod, Residual
-from protee.flow._normal import normalize
+from protee.flow._normal import normalize, shifted_supply
 from protee.flow._problem import FlowProblem
 from protee.flow._registry import FEASIBILITY
 from protee.results import InfeasibleCut, ResultCore, Status
@@ -32,8 +32,13 @@ class Feasibility(ResultCore):
 
     Notes
     -----
-    ``counters``: ``augmentations`` and ``phases`` of the maximum flow (see
-    :class:`~protee.flow.MaxFlowResult`). ``inputs`` covers the problem.
+    ``counters``: those of the maximum flow (see
+    :class:`~protee.flow.MaxFlowResult`): ``augmentations`` and ``phases``
+    for ``dinic`` and ``edmonds_karp``; ``csgraph_calls``, ``node_pairs``
+    and ``reached_nodes`` for ``dinic_csgraph``, on the network of ``n +
+    2`` nodes, the super-source on the source side. ``inputs`` covers the
+    problem; ``engine`` (SciPy, its version, the operating system and the
+    processor architecture, for ``dinic_csgraph``) is outside it.
     """
 
     flow: tuple[int, ...] | None = None
@@ -73,12 +78,56 @@ def cut_of(problem: FlowProblem, nodes: frozenset[int]) -> InfeasibleCut:
     )
 
 
+def _by_csgraph(
+    problem: FlowProblem,
+) -> tuple[tuple[int, ...] | None, InfeasibleCut | None, dict[str, int]]:
+    """The kernel of :func:`_feasible_flow` for ``dinic_csgraph``: the same
+    network, in arrays, for SciPy."""
+    import numpy as np
+
+    from protee import _csgraph
+    from protee._arrays import array_view
+
+    g = problem.graph
+    n, m = g.n, g.m
+    view = array_view(g)
+    supply = shifted_supply(problem)
+    givers = [v for v, b in enumerate(supply) if b > 0]
+    takers = [v for v, b in enumerate(supply) if b < 0]
+    capacity: list[int | None] = [
+        None if hi is None else hi - lo
+        for lo, hi in zip(problem.lower, problem.upper, strict=True)
+    ]
+    capacity += [supply[v] for v in givers]
+    capacity += [-supply[v] for v in takers]
+    s, t = n, n + 1
+    ends = np.array(givers + takers, dtype=np.int64)
+    tails = np.concatenate(
+        (view.tails, np.full(len(givers), s, dtype=np.int64), ends[len(givers) :])
+    )
+    heads = np.concatenate(
+        (view.heads, ends[: len(givers)], np.full(len(takers), t, dtype=np.int64))
+    )
+    network = _csgraph.flow_network(n + 2, tails, heads, capacity, s, t)
+    refusal = _csgraph.feasibility_refusal(network, n)
+    if refusal is not None:
+        raise _csgraph.CsgraphDomainError(refusal)
+    run = _csgraph.max_flow_arrays(network)
+    if run.value == sum(supply[v] for v in givers):
+        flow = tuple(lo + y for lo, y in zip(problem.lower, run.flow[:m], strict=True))
+        return flow, None, run.counters
+    nodes = frozenset(v for v in run.side if v < n)
+    return None, cut_of(problem, nodes), run.counters
+
+
 def _feasible_flow(
     problem: FlowProblem, method: str
 ) -> tuple[tuple[int, ...] | None, InfeasibleCut | None, dict[str, int]]:
     """A feasible flow or a violated cut, and the counters of the maximum
     flow: the kernel of :func:`check_feasibility`, for the callers of the
     package."""
+    if method == "dinic_csgraph":
+        return _by_csgraph(problem)
     normal = normalize(problem)
     n = normal.n
     s, t = n, n + 1
@@ -116,7 +165,7 @@ def check_feasibility(problem: FlowProblem, *, method: MaxFlowMethod) -> Feasibi
     Parameters
     ----------
     problem : FlowProblem
-    method : {"dinic", "edmonds_karp"}
+    method : {"dinic", "dinic_csgraph", "edmonds_karp"}
         Maximum flow method (see ``protee.flow.methods("feasibility")``);
         there is no default: the choice of the method stays the caller's.
 
@@ -129,7 +178,21 @@ def check_feasibility(problem: FlowProblem, *, method: MaxFlowMethod) -> Feasibi
     Raises
     ------
     ValueError
-        If the method is unknown.
+        If the method is unknown. For ``dinic_csgraph``, bounds or supplies
+        outside its domain (see Notes), which ``dinic`` computes exactly:
+        the message names the first supply, demand or pair of nodes beyond
+        it, and points to ``dinic``.
+
+    Notes
+    -----
+    ``dinic_csgraph`` routes the supplies by the maximum flow of
+    :func:`~protee.flow.max_flow` of the same name, whose domain becomes,
+    once the lower bounds are removed: each supply and each demand at most
+    ``2**31 - 1``, and so the upper minus lower bounds between two nodes,
+    both directions summed, an arc without upper bound standing for the
+    total supply. Its status and certificate depend on the inputs only;
+    its flow is the same with the same installation of SciPy, whose
+    version, operating system and processor architecture ``engine`` names.
     """
     flow, cut, counters = _feasible_flow(problem, method)
     return Feasibility(
@@ -137,6 +200,7 @@ def check_feasibility(problem: FlowProblem, *, method: MaxFlowMethod) -> Feasibi
         method=method,
         guarantee=FEASIBILITY[method].guarantee,
         counters=counters,
+        engine=_maxflow.engine(method),
         certificate=cut,
         flow=flow,
         _sources=(problem,),
