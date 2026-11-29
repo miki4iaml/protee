@@ -33,6 +33,12 @@ cut, an improving cycle, the nodes a search reached), the guarantee of
 the method, deterministic work counters, the version and a fingerprint
 of the inputs. Each module lists its methods with `methods()`.
 
+Methods backed by SciPy stand beside those in pure Python, each named
+(`dijkstra` and `dijkstra_csgraph`, `dinic` and `dinic_csgraph`): on a
+graph the size of a regional road network, [scale](docs/scale.md) gives
+their domain, their guarantee, their determinism and dated
+measurements.
+
 The description of a subject gives values, never constraints: a phase
 [*derive*](docs/derivations.md) turns the technical sheets of members,
 and groups of members with their counts, into the values that

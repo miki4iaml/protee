@@ -89,6 +89,12 @@ and this project adheres to
   (`"scipy 1.18.1"`); `None` for the methods in pure Python. Such a method is deterministic
   for a given version of its engine; the engine is part of the result, not of the
   fingerprint of its inputs.
+- `docs/scale.md`: the named methods for large networks, in pure Python and backed by SciPy
+  side by side, with the domain, the guarantee and the determinism of each and when to
+  choose it, what stays out of reach at scale, and dated measurements on a generated
+  road-like graph of 577,019 arcs; the README and `docs/results.md` link to it. The check of
+  a published version (CONTRIBUTING, *Releasing*) waits and retries when PyPI does not yet
+  serve the new version.
 
 ### Changed
 

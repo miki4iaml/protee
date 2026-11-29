@@ -38,6 +38,12 @@ garantie de la méthode, des compteurs de travail déterministes, la
 version et une empreinte des entrées. Chaque module liste ses méthodes
 par `methods()`.
 
+Des méthodes adossées à SciPy se tiennent à côté des méthodes en pur
+Python, chacune nommée (`dijkstra` et `dijkstra_csgraph`, `dinic` et
+`dinic_csgraph`) : sur un graphe de la taille d'un réseau routier
+régional, la page [échelle](docs/scale.md) (en anglais) donne leur
+domaine, leur garantie, leur déterminisme et des mesures datées.
+
 La description d'un sujet donne des valeurs, jamais des contraintes :
 une phase de [dérivation](docs/derivations.md) (*derive*, page en
 anglais) tire des fiches techniques des membres, et des groupes de

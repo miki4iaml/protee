@@ -122,6 +122,10 @@ are beyond the domain of `dinic_csgraph` (`Feasibility.method` names the
 one that ran). `disjoint_paths` and the diagnostics that run such a method
 (`flow_ranges`, `unattainable_bounds`) record its engine.
 
+[Scale](scale.md) sets these methods beside those in pure Python: the
+domain of each and why it refuses what lies beyond, when to choose it,
+and dated measurements on a generated graph of 577,019 arcs.
+
 The fingerprint reads `None`, booleans, strings, numbers (`int`, `float`,
 `fractions.Fraction`, `decimal.Decimal`, each exactly, a decimal by its
 sign, digits and exponent, whatever the decimal context), enumerations,

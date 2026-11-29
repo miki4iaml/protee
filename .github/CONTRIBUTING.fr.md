@@ -251,7 +251,9 @@ que dans `pyproject.toml`, et lue par `importlib.metadata`. Suivre ces
   "import protee.viz, pint"`, puis de même avec `3.14`.
   `--refresh-package protee` fait relire l'index à uv : juste après une
   publication, son cache peut garder l'ancien index, sans la nouvelle
-  version (constaté pour la 0.3.0).
+  version (constaté pour la 0.3.0). PyPI lui-même peut demander une
+  minute de plus : si la nouvelle version reste introuvable, attendre,
+  puis relancer la commande (constaté pour la 0.4.0).
 - Conclure d'après PyPI, pas d'après l'état qu'affiche GitHub : un job
   peut sembler encore en attente quand PyPI a déjà les fichiers.
 
