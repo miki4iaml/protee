@@ -26,7 +26,7 @@ the conventions; the docstrings give the fields of each result type.
 |---|---|---|
 | `optimal` | an optimum is proven, or a problem without objective is answered exactly | dual values when the problem has some (potentials, distances); otherwise the exactness of the method |
 | `feasible` | a feasible solution whose optimality is not proven | a bound and its gap when the method is `bounded`; otherwise the property the method guarantees |
-| `infeasible` | no solution exists | required: for a flow, a violated cut (`InfeasibleCut`); for a path, the nodes reached from the sources and the arcs leaving them, all barred (`SeparatingCut`), or two such cuts when no order visits two waypoints (`CrossedCuts`); for requirements that no declared tier can relax enough, the subset tested infeasible together, and for a flow search whose active requirements give an arc a lower bound above its upper bound, the requirements that bound or bar such arcs (`InfeasibleSubset`) |
+| `infeasible` | no solution exists | required: for a flow, a violated cut (`InfeasibleCut`); for a path, the nodes reached from the sources and the arcs leaving them, all barred (`SeparatingCut`), or two such cuts when no order visits two waypoints (`CrossedCuts`); for requirements that no declared tier can relax enough, the subset tested infeasible together, and for a flow search whose active requirements give an arc a lower bound above its upper bound, the requirements that bound or bar such arcs (`InfeasibleSubset`); for an assignment, rows whose admitted columns hold fewer places than they are (`HallSet`) |
 | `unbounded` | the objective is unbounded | required: an improving cycle (`NegativeCycle`); the shortest distances of the nodes it reaches are `-inf` |
 | `limit` | a work limit was reached, measured by a counter, never by the clock | the best solution found, if any, with its bound when it is known |
 
@@ -89,15 +89,18 @@ What a fingerprint tells:
   two contexts share a fingerprint, and their distances may differ. Such
   a result replays only under the same context.
 
-A method backed by an external engine (`dijkstra_csgraph`, which calls
-SciPy) is deterministic for a given version of that engine. Its result
-records that version in `engine`, outside `inputs`: two results that
-differ only by their engine share their fingerprint, and do not compare
-equal. Their status, value and certificates do not depend on the engine;
-a solution among several optima may. For `dijkstra_csgraph`, protee
-rebuilds a canonical shortest path tree from the distances, which are
-unique: every field but `engine` is the same whatever the version of
-SciPy.
+A method backed by an external engine (`dijkstra_csgraph` and the
+assignment method `jonker_volgenant`, which call SciPy) is deterministic
+for a given version of that engine. Its result records that version in
+`engine`, outside `inputs`: two results that differ only by their engine
+share their fingerprint, and do not compare equal. Their status, value and
+certificates do not depend on the engine; a solution among several optima
+may. For `dijkstra_csgraph`, protee rebuilds a canonical shortest path
+tree from the distances, which are unique: every field but `engine` is the
+same whatever the version of SciPy. For `jonker_volgenant`, the
+assignment, and the dual values protee derives from it, may change with
+the version of SciPy when several optima exist; its cost and its Hall set
+do not.
 
 The fingerprint reads `None`, booleans, strings, numbers (`int`, `float`,
 `fractions.Fraction`, `decimal.Decimal`, each exactly, a decimal by its
@@ -142,6 +145,7 @@ that comes first).
 | `flow_ranges`, `unattainable_bounds` | `solves`, the counters of the flow method they run, `feasibility_augmentations`, `feasibility_phases` |
 | `optimum_uniqueness` | `residual_edges`, `components` |
 | `basis_optimality` | `vectors`, `tree_levels` (the depth of the tree, in array steps), `priced_arcs` |
+| assignment | `hall_searches` (augmenting paths searched for a Hall set, or for the repairs of `greedy`); `lsa_calls`, `matrix_columns`, `dual_passes` (`jonker_volgenant`: protee's work around SciPy); `pivots`, `degenerate_pivots`, `bound_flips` (`network_simplex`); `greedy_choices`, `repairs` (`greedy`) |
 | conflicts, relaxations, tiers | `feasibility_tests`: the distinct sets of requirements tested |
 
 The docstring of each result type names its counters.
@@ -216,3 +220,73 @@ cost flow methods. The test
 [`tests/test_basis_optimality.py`](../tests/test_basis_optimality.py)
 runs this example, and checks every answer against a solve of each
 vector by the network simplex and by NetworkX.
+
+## An assignment under capacities
+
+`protee.flow.assignment` gives each row of a cost matrix (a subject) one
+column (a target), at least total cost; column `j` takes at most
+`capacity[j]` rows, and `math.inf` forbids a pair. Three methods answer
+it side by side: two exact, `jonker_volgenant` (SciPy's
+`linear_sum_assignment`, each column repeated by its capacity) and
+`network_simplex` (protee's minimum cost flow), and a named heuristic,
+`greedy`, whose answer comes with a lower bound and its gap.
+
+```python
+import math
+
+from protee.flow import assignment
+
+inf = math.inf  # a forbidden pair
+# Seven subjects (rows) to four targets (columns) of two places each.
+cost = [
+    [7, 1, 6, 7],
+    [2, inf, 8, 8],
+    [7, 7, 1, 1],
+    [8, 1, 6, 8],
+    [5, 6, 8, 7],
+    [inf, 8, inf, 3],
+    [2, 5, inf, 6],
+]
+capacity = [2, 2, 2, 2]
+exact = assignment(cost, capacity=capacity, method="network_simplex")
+by_scipy = assignment(cost, capacity=capacity, method="jonker_volgenant")
+rule = assignment(cost, capacity=capacity, method="greedy")
+```
+
+Both exact methods return the only optimum, `target == (1, 0, 2, 1, 3, 3,
+0)` of cost 17, with status `optimal` and dual values that prove it:
+`row_duals[i] + column_duals[j] <= cost[i][j]` on every admitted pair,
+with equality on the pairs taken, `column_duals[j] <= 0`, zero for a
+target with a place left, and `sum(row_duals) + sum(capacity[j] *
+column_duals[j]) == 17`. Dual values are not unique: the two methods may
+return different ones, each a proof.
+
+`greedy` takes the subjects in order, each to its cheapest target with a
+place left: subject 4 takes target 0 at cost 5, and subject 6, which
+admits target 0 at cost 2, finds it full and pays 6 at target 3. Its
+status is `feasible`, of cost 19, with `bound == 15`, the sum of the row
+minima, and `gap == 4`. Seven subjects for eight places: a target may keep
+an empty place, so the least costs of each target bound nothing; when the
+subjects fill every place, the bound is the larger of the two sums. A
+zero gap proves the answer optimal. A subject left without a place is
+placed by an augmenting path that moves subjects already placed to other
+targets, regardless of costs (`repairs` counts them): `greedy` finds a
+complete assignment whenever one exists.
+
+With `capacity=[2, 0, 5, 0]`, targets 1 and 3 are closed: seven places
+remain, but subject 5 admits these two targets only. Every method returns
+`infeasible`, with `HallSet(rows=(5,), columns=(1, 3), capacity=0)`: rows
+whose admitted targets hold fewer places than they are (Hall's theorem
+says that such a set exists whenever no complete assignment does).
+
+To cover each target instead, transpose the matrix; to maximize, negate
+the costs and keep `math.inf` on the forbidden pairs.
+`protee.flow.prepare_assignment` fixes the shape, the forbidden pairs and
+the capacities, and solves new costs, with a warm start for
+`network_simplex`. `jonker_volgenant` computes in floats: it refuses int
+costs for which `2 (r + c') max|c|` reaches `2**53` (`r` rows, `c'`
+columns after repetition), which `network_simplex` computes exactly. The
+test
+[`tests/test_assignment.py`](../tests/test_assignment.py) runs this
+example, and checks every method against an enumeration of the
+assignments and NetworkX.

@@ -7,7 +7,7 @@ guarantees.
 A problem solved by a choice of method lists the methods to choose from:
 the minimum cost flow methods, the maximum flow methods, and, for the
 problems that reduce to one of them (feasibility, disjoint paths), the
-methods they run. A diagnostic of :mod:`protee.flow.diagnostics` is a
+methods they run; the assignment methods, exact or a named heuristic. A diagnostic of :mod:`protee.flow.diagnostics` is a
 method of its own, named after it: the minimum cost flow method it runs is
 one of its parameters, ``method``, the keyword argument of the call.
 
@@ -160,6 +160,72 @@ DISJOINT_PATHS: Mapping[str, MethodInfo] = _by_name(
     ),
 )
 
+_ASSIGNED = _exact("optimal assignment and dual values, or a Hall set")
+_HALL = "Hall (1935)"
+
+ASSIGNMENT: Mapping[str, MethodInfo] = _by_name(
+    MethodInfo(
+        name="jonker_volgenant",
+        problem="assignment",
+        summary=(
+            "Shortest augmenting paths on the dense cost matrix by SciPy "
+            "(scipy.optimize.linear_sum_assignment, compiled), each column "
+            "repeated by its capacity; dual values recovered by protee from the "
+            "residual network (Bellman-Ford by passes). Domain: int costs with "
+            "2 (r + c') max|c| below 2**53 (exact), or floats; larger ints "
+            "refused."
+        ),
+        guarantee=_ASSIGNED,
+        complexity=(
+            "O(r^2 c') for r rows and c' columns after repetition (c' at most "
+            "c r), plus O(p r c) for the dual values, p <= r + c + 2 passes; "
+            "O(r^2 c) for a Hall set"
+        ),
+        reference=(
+            "Jonker, Volgenant, Computing 38 (1987); Crouse, IEEE Transactions "
+            "on Aerospace and Electronic Systems 52(4) (2016); SciPy, "
+            "scipy.optimize.linear_sum_assignment (Virtanen et al., Nature "
+            f"Methods 17, 2020); {_HALL}"
+        ),
+    ),
+    MethodInfo(
+        name="network_simplex",
+        problem="assignment",
+        summary=(
+            "Minimum cost flow from the rows to a sink through the columns, by "
+            "the network simplex of protee; exact on ints of any size; warm "
+            "start for new costs."
+        ),
+        guarantee=_ASSIGNED,
+        complexity=(
+            "that of network_simplex on r + c + 1 nodes and the admitted pairs "
+            "plus c arcs; O(r^2 c) for a Hall set"
+        ),
+        reference=f"{_AMO}, ch. 11 and ch. 12 (assignments); {_HALL}",
+        warm_start=True,
+    ),
+    MethodInfo(
+        name="greedy",
+        problem="assignment",
+        summary=(
+            "Rows in the order given, each takes its cheapest admitted column "
+            "with a place left; a row left without one is placed by an "
+            "augmenting path, regardless of costs. Lower bound: the row minima, "
+            "or the column minima when the rows fill every place."
+        ),
+        guarantee=Guarantee(
+            GuaranteeKind.BOUNDED,
+            "a complete assignment whenever one exists, with a lower bound and "
+            "its gap; or a Hall set",
+        ),
+        complexity="O(r c) for the rule, O(r^2 c) with repairs",
+        reference=(
+            "Avis, A survey of heuristics for the weighted matching problem, "
+            f"Networks 13(4) (1983); {_HALL}"
+        ),
+    ),
+)
+
 FLOW_RANGES = MethodInfo(
     name="flow_ranges",
     problem="flow_ranges",
@@ -243,6 +309,7 @@ _REGISTRY: tuple[MethodInfo, ...] = (
     *MAX_FLOW.values(),
     *FEASIBILITY.values(),
     *DISJOINT_PATHS.values(),
+    *ASSIGNMENT.values(),
     FLOW_RANGES,
     UNATTAINABLE_BOUNDS,
     OPTIMUM_UNIQUENESS,
@@ -261,7 +328,8 @@ def methods(problem: str | None = None) -> tuple[MethodInfo, ...]:
         Only the methods of this problem: ``"min_cost_flow"`` (:func:`solve`
         and :func:`prepare`), ``"max_flow"`` (:func:`max_flow`),
         ``"feasibility"`` (:func:`check_feasibility`), ``"disjoint_paths"``
-        (:func:`disjoint_paths`), or a diagnostic of
+        (:func:`disjoint_paths`), ``"assignment"`` (:func:`assignment` and
+        :func:`prepare_assignment`), or a diagnostic of
         :mod:`protee.flow.diagnostics`: ``"flow_ranges"``,
         ``"unattainable_bounds"``, ``"optimum_uniqueness"``,
         ``"basis_optimality"``. Every method of every problem by default.

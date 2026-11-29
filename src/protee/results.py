@@ -14,8 +14,9 @@ method backed by one) and a fingerprint of the inputs.
   limit reached;
 - certificates: :class:`InfeasibleCut` (Gale, Hoffman),
   :class:`NegativeCycle`, :class:`SeparatingCut` (no path from the
-  sources to a target) and :class:`CrossedCuts` (two nodes, neither
-  reaching the other);
+  sources to a target), :class:`CrossedCuts` (two nodes, neither
+  reaching the other) and :class:`HallSet` (rows of an assignment that
+  the columns they admit cannot all take);
 - :class:`Guarantee` and :class:`MethodInfo`: what a method of a registry
   promises, and how it is described.
 
@@ -39,6 +40,7 @@ __all__ = [
     "CrossedCuts",
     "Guarantee",
     "GuaranteeKind",
+    "HallSet",
     "InfeasibleCut",
     "InfeasibleSubset",
     "MethodInfo",
@@ -190,8 +192,46 @@ class InfeasibleSubset:
     requirements: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class HallSet:
+    """Rows of an assignment problem that cannot all be assigned: the
+    columns they admit hold fewer places than they are (Hall, 1935).
+
+    Each row takes one column, among those it admits (at a finite cost),
+    and column ``j`` takes at most ``capacity[j]`` rows. The rows of the
+    set can only take the columns of ``columns``, which hold ``capacity``
+    places in all, fewer than the rows: no assignment places every row.
+    Conversely, by Hall's theorem (each column counted as many times as
+    its capacity), when no such set exists, every row can be placed.
+
+    Attributes
+    ----------
+    rows : tuple of int
+        The rows of the set, in increasing order.
+    columns : tuple of int
+        Every column that one of the rows admits, in increasing order
+        (a column of capacity 0 included).
+    capacity : int
+        The sum of the capacities of ``columns``.
+    """
+
+    rows: tuple[int, ...]
+    columns: tuple[int, ...]
+    capacity: int
+
+    @property
+    def excess(self) -> int:
+        """``len(rows) - capacity``, positive: the rows left without a place."""
+        return len(self.rows) - self.capacity
+
+
 type Certificate = (
-    InfeasibleCut | NegativeCycle | SeparatingCut | CrossedCuts | InfeasibleSubset
+    InfeasibleCut
+    | NegativeCycle
+    | SeparatingCut
+    | CrossedCuts
+    | InfeasibleSubset
+    | HallSet
 )
 
 
