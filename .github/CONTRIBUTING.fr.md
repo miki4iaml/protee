@@ -210,7 +210,12 @@ que dans `pyproject.toml`, et lue par `importlib.metadata`. Suivre ces
      `[x.y.z] - date`, qui commence par ce qu'apporte la version : elle
      devient les notes de la release ;
    - `README.md` et `README.fr.md` mis à jour pour la version
-     (installation depuis PyPI, extras).
+     (installation depuis PyPI, extras) ;
+   - les changements listés dans
+     [`docs/security-and-compliance.md`](../docs/security-and-compliance.md),
+     section *When this page changes* (page en anglais), confrontés à la
+     version (sa section de `CHANGELOG.md`, la différence depuis le tag
+     précédent) : la page n'est mise à jour que si l'un d'eux s'applique.
 2. Une pull request `develop` → `main`, fusionnée par un commit de
    fusion : la seule exception au squash, pour que `main` garde
    l'historique exact de `develop`.
