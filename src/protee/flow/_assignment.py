@@ -21,6 +21,7 @@ from typing import Any, Literal, NamedTuple, cast
 
 from protee._numbers import python_numbers
 from protee.flow._methods import Prepared, prepare
+from protee.flow._normal import check_float_bound
 from protee.flow._problem import FlowProblem, _integers
 from protee.flow._registry import ASSIGNMENT as METHODS
 from protee.graph import Digraph
@@ -106,8 +107,8 @@ class Assignment(ResultCore):
 
     ``inputs`` covers the cost matrix (as rows of Python numbers: a NumPy
     array and the lists of the same values share it) and the capacities;
-    ``engine`` (SciPy and its version, for ``jonker_volgenant``) is outside
-    it.
+    ``engine`` (SciPy, its version, the operating system and the processor
+    architecture, for ``jonker_volgenant``) is outside it.
     """
 
     target: tuple[int, ...] | None = None
@@ -247,21 +248,36 @@ def _same_pattern(prepared: _Matrix, cost: object) -> _Matrix:
     return _Matrix(tuple(rows), c, prepared.capacity, prepared.admitted, floats)
 
 
+def _network_simplex_bound(matrix: _Matrix) -> None:
+    """Refuse, as ``network_simplex`` refuses them, float costs too large
+    for its flow network: ``r + c + 1`` nodes, an arc per admitted pair and
+    one per column (:class:`_Network`), checked by
+    :func:`~protee.flow._normal.check_float_bound`."""
+    r, c = len(matrix.rows), matrix.width
+    pairs = sum(len(admitted) for admitted in matrix.admitted)
+    finite = [x for row in matrix.rows for x in row if x != math.inf]
+    check_float_bound(finite, r + c + 1, pairs + c)
+
+
 def jonker_volgenant_refusal(matrix: _Matrix) -> str | None:
     """Why ``jonker_volgenant`` refuses the costs of ``matrix``, or ``None``
     when they are in its domain.
 
     SciPy computes in 64-bit floats, on ``r`` rows and ``c'`` columns, each
     column repeated ``min(capacity, r)`` times. The domain: int costs with
-    ``2 (r + c') max|c| < 2**53``, so that every sum is exact; or float
-    costs. Refused: larger ints, which ``network_simplex`` computes
-    exactly.
+    ``2 (r + c') max|c| < 2**53``, so that every sum is exact; or costs
+    that hold a float, read as floats, every int among them at most
+    ``2**53`` in absolute value, which a float holds. Refused: larger ints,
+    which ``network_simplex`` reads as given, exactly.
 
     Raises
     ------
     ValueError
         For float costs such that ``2 (r + c') max|c|`` is beyond the float
-        range, where a float sum could overflow.
+        range, where a float sum could overflow; and, before an int beyond
+        ``2**53`` among floats is refused with a pointer to
+        ``network_simplex``, for float costs too large for that method, with
+        its own message.
     """
     r = len(matrix.rows)
     columns = sum(min(k, r) for k in matrix.capacity)
@@ -276,6 +292,18 @@ def jonker_volgenant_refusal(matrix: _Matrix) -> str | None:
                 f"(r = {r} rows, c' = {columns} columns after repetition), and a "
                 "float sum could overflow"
             )
+        for i, row in enumerate(matrix.rows):
+            for j, x in enumerate(row):
+                if isinstance(x, int) and abs(x) > _EXACT:
+                    # Never a pointer to network_simplex when it refuses
+                    # the same costs: its ValueError instead.
+                    _network_simplex_bound(matrix)
+                    return (
+                        "jonker_volgenant reads costs that hold a float as floats, "
+                        f"and the int cost[{i}][{j}], {x}, is beyond 2**53 in "
+                        "absolute value, where floats do not hold every int; use "
+                        "network_simplex, which reads the costs as given"
+                    )
         return None
     if 2 * (r + columns) * largest >= _EXACT:
         return (
@@ -460,7 +488,7 @@ def _jonker_volgenant(_: PreparedAssignment, matrix: _Matrix) -> _Outcome:
         # Fewer places than rows: SciPy would assign some rows only, silently.
         return _hall_set(matrix, counters)
     counters["lsa_calls"] = 1
-    target = lsa.assign(matrix.rows, owner)
+    target = lsa.assign(matrix.rows, owner, matrix.capacity)
     if target is None:
         return _hall_set(matrix, counters)
     duals = lsa.dual_values(matrix.rows, matrix.capacity, target, matrix.floats)
@@ -706,9 +734,11 @@ def assignment(
 
         - ``jonker_volgenant``: SciPy's ``linear_sum_assignment``, on the
           matrix whose columns are repeated by their capacity; protee
-          recovers the dual values. Exact on int costs with ``2 (r + c')
-          max|c| < 2**53``, for ``r`` rows and ``c'`` columns after
-          repetition, and on floats.
+          checks its answer and recovers the dual values. Exact on int
+          costs with ``2 (r + c') max|c| < 2**53``, for ``r`` rows and
+          ``c'`` columns after repetition, and on costs that hold a float,
+          read as floats, every int among them at most ``2**53`` in
+          absolute value.
         - ``network_simplex``: protee's minimum cost flow, exact on ints of
           any size.
         - ``greedy``: a named heuristic. The rows, in the order given, each
@@ -736,14 +766,21 @@ def assignment(
         ``-math.inf``; if there is not one capacity per column, or a
         capacity is negative; if, with a float among the costs, an int cost
         is beyond the float range or the absolute costs sum beyond it. For
-        ``jonker_volgenant``, int costs outside its domain, with a message
-        that points to ``network_simplex`` (a subclass of ``ValueError``),
-        and float costs too large for its float sums; for
+        ``jonker_volgenant``, ints outside its domain (an int beyond
+        ``2**53`` among floats included), with a message that points to
+        ``network_simplex``, and float costs too large for its float sums;
+        for
         ``network_simplex``, float costs too large for the flow
         computations (see :func:`~protee.flow.prepare`).
     TypeError
         If a cost is not a number (a boolean included) nor ``math.inf``, a
         row is not a sequence, or a capacity is not an int.
+    RuntimeError
+        For ``jonker_volgenant``, if SciPy's answer is not an optimal
+        assignment (a row assigned twice or not at all, a forbidden pair,
+        a column beyond its capacity, a residual cycle of negative cost),
+        or finds infeasible a problem that is not: never expected, never a
+        wrong result.
 
     Notes
     -----
@@ -754,11 +791,13 @@ def assignment(
     over, a column may stay empty, and the column minima bound nothing.
     The sums are exact, so ``gap = cost - bound`` is never negative.
 
-    **Determinism.** ``jonker_volgenant`` is deterministic for a given
-    version of SciPy, recorded in ``engine``, outside ``inputs``. When
-    several optima exist, its assignment, and the dual values protee
-    derives from it, may change with that version; its status, its cost
-    and its Hall set do not. The other methods are in pure Python.
+    **Determinism.** ``jonker_volgenant`` gives the same result on the
+    same inputs with the same installation of SciPy; ``engine`` names its
+    version, the operating system and the processor architecture, outside
+    ``inputs``. When several optima exist, its assignment, and the dual
+    values protee derives from it, may change with SciPy; its
+    status, its cost and its Hall set do not. The other methods are in
+    pure Python.
 
     Examples
     --------

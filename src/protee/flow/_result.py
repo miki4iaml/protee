@@ -64,8 +64,9 @@ class FlowResult(ResultCore):
     ``inputs`` covers the problem (graph, bounds, costs, supplies and
     sense); for a :class:`~protee.constraints.FlowSearch` whose bounds
     conflict, the base problem and the bounds the requirements give.
-    ``engine`` (SciPy and its version, for
-    ``successive_shortest_paths_csgraph`` and ``highs``) is outside it.
+    ``engine`` (SciPy, its version, the operating system and the processor
+    architecture, for ``successive_shortest_paths_csgraph`` and ``highs``)
+    is outside it.
     """
 
     objective: Number | None = None

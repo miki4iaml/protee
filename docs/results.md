@@ -15,7 +15,7 @@ the conventions; the docstrings give the fields of each result type.
 | `parameters` | the options of the method, frozen; the defaults are included |
 | `counters` | deterministic work counters: the same on every run and every machine |
 | `version` | the version of protee that produced the result |
-| `engine` | the external engine of a method backed by one, and its version (`"scipy 1.18.1"`); `None` for a method in pure Python |
+| `engine` | the external engine of a method backed by one, its version, the operating system and the processor architecture of the process (`"scipy 1.18.1 (win32, amd64)"`); `None` for a method in pure Python |
 | `bound`, `gap` | a bound on the optimal value and the absolute gap to it, when the method computes one |
 | `certificate` | why there is no solution, when the status is `infeasible` or `unbounded` |
 | `inputs` | SHA-256 fingerprint of the inputs, the method and its parameters, and the type of the result |
@@ -65,7 +65,7 @@ What a fingerprint tells:
 
 - **Determinism.** The same call on the same inputs gives the same
   result, counters included, on every machine; for a method backed by an
-  external engine (below), with the same version of the engine.
+  external engine (below), with the same installation of the engine.
 - **Same fingerprint, same question.** Two results with the same `inputs`
   and the same `version` answer the same question on the same inputs: they
   have the same status and, for an exact method, the same optimal value.
@@ -73,7 +73,9 @@ What a fingerprint tells:
   differ after a warm start: a problem prepared once
   (`protee.flow.prepare`) and solved again starts from its previous
   solution and, when several optima exist, may return another one, with
-  other counters. Likewise, `basis_optimality` reads the basis that the
+  other counters, and so may a method backed by an external engine
+  under another engine (below). Likewise, `basis_optimality` reads the
+  basis that the
   last solve of a prepared problem kept: with several optimal bases, the
   same call may find that a cost vector keeps one and breaks another
   ([below](#one-basis-many-cost-vectors)).
@@ -91,29 +93,35 @@ What a fingerprint tells:
 
 A method backed by an external engine (`dijkstra_csgraph`, `dinic_csgraph`,
 the minimum cost flow methods `successive_shortest_paths_csgraph` and
-`highs`, and the assignment method `jonker_volgenant`, which call SciPy) is
-deterministic for a given version of that engine. Its result records that version in
-`engine`, outside `inputs`: two results that differ only by their engine
-share their fingerprint, and do not compare equal. Their status, value
-and certificates do not depend on the engine; a solution among several
-optima may. For `dijkstra_csgraph`, protee rebuilds a canonical shortest
-path tree from the distances, which are unique: every field but `engine`
-is the same whatever the version of SciPy. For `dinic_csgraph`, the value
-and the source side of the minimum cut (the smallest one, the same for
-every maximum flow) do not depend on SciPy; the flow of each pair of nodes
-may, protee sharing it among parallel arcs by increasing index. For
+`highs`, and the assignment method `jonker_volgenant`, which call SciPy)
+gives the same result on the same inputs with the same installation of
+that engine. Its result records the engine, its version, the operating
+system and the processor architecture of the process in `engine`,
+outside `inputs`, not how the engine was built: two results that differ
+only by their engine share their fingerprint, and do not compare
+equal. Their status, their optimal value and their certificates of
+infeasibility and unboundedness never depend on the engine; a solution
+among several optima, and its dual values, may. For `dijkstra_csgraph`,
+protee checks SciPy's distances and rebuilds a canonical shortest path
+tree from them, which are unique: every field but `engine` is the same
+whatever the engine. For `dinic_csgraph`, the value and the source side
+of the minimum cut (the smallest one, the same for every maximum flow) do
+not depend on SciPy; the flow of each pair of nodes may, protee sharing
+it among parallel arcs by increasing index. For
 `successive_shortest_paths_csgraph`, each path augmented is that of the
 canonical tree of SciPy's distances, to the target of least distance, then
 of least index: as for `dijkstra_csgraph`, every field but `engine` is the
-same whatever the version of SciPy; when several optima exist, the flow
-may differ from that of the pure-Python `successive_shortest_paths`, never
-the optimal value. For `highs`, the flow and the potentials are those of
-the basis where HiGHS stops: when several optima exist, they may change
-with the version of SciPy or with the platform; the optimal value does
-not, nor do the improving cycle and the violated cut, which protee finds
+same whatever the engine; when several optima exist, the flow may differ
+from that of the pure-Python `successive_shortest_paths`, never the
+optimal value. For `highs`, the flow and the potentials are those of the
+basis where HiGHS stops: when several optima exist, they may change with
+the version of SciPy, its build, the operating system or the processor
+architecture; the optimal value does not,
+nor do the improving cycle and the violated cut, which protee finds
 itself. For `jonker_volgenant`, the assignment, and the dual values protee
-derives from it, may change with the version of SciPy when several optima
-exist; its cost and its Hall set do not.
+derives from it, may change with the engine when several optima exist;
+its cost and its Hall set do not. `protee.constraints.provenance`
+records the engine, and `Provenance.differences` reports a change of it.
 
 A minimum cost flow method backed by SciPy (`successive_shortest_paths_csgraph`,
 `highs`) is supported by SciPy's maximum flow: the cut of an infeasible problem, and the count of disjoint paths,
@@ -160,7 +168,7 @@ that comes first).
 | Methods | Counters |
 |---|---|
 | minimum cost flow | `pivots`, `degenerate_pivots`, `bound_flips` (network simplex); `cycles_canceled`, `bellman_ford_runs` (cycle canceling); `augmentations`, `dijkstra_runs` (successive shortest paths) |
-| minimum cost flow by `successive_shortest_paths_csgraph` | `augmentations`, `csgraph_calls` (two per augmentation, the distances and the depths of the tree; protee's work around SciPy, not comparable with `dijkstra_runs`) |
+| minimum cost flow by `successive_shortest_paths_csgraph` | `augmentations`, `csgraph_calls` (two calls to SciPy per augmentation, the distances and the depths of the tree, one more when no target is reached; protee's work around SciPy, not comparable with `dijkstra_runs`) |
 | minimum cost flow by `highs` | `lp_solves`, `lp_rows`, `lp_columns`, `lp_nonzeros` (the linear program protee gives HiGHS, and its size; not comparable with the others) |
 | maximum flow, feasibility | `augmentations`, `phases` (`dinic`, `edmonds_karp`) |
 | maximum flow, feasibility by `dinic_csgraph` | `csgraph_calls`, `node_pairs`, `reached_nodes` (protee's work around SciPy; not comparable with `dinic`) |
@@ -245,8 +253,10 @@ Int costs are exact, whatever their size (`int64` arrays when the sums
 fit, Python ints beyond); float costs follow the tolerance of the minimum
 cost flow methods. The test
 [`tests/test_basis_optimality.py`](../tests/test_basis_optimality.py)
-runs this example, and checks every answer against a solve of each
-vector by the network simplex and by NetworkX.
+runs this example; for every vector, it checks the arcs that break the
+basis against reduced costs recomputed arc by arc from the tree, and the
+value of a basis that stays optimal against a solve of the vector by the
+network simplex and by NetworkX.
 
 ## An assignment under capacities
 
@@ -312,7 +322,8 @@ the costs and keep `math.inf` on the forbidden pairs.
 the capacities, and solves new costs, with a warm start for
 `network_simplex`. `jonker_volgenant` computes in floats: it refuses int
 costs for which `2 (r + c') max|c|` reaches `2**53` (`r` rows, `c'`
-columns after repetition), which `network_simplex` computes exactly. The
+columns after repetition), and an int beyond `2**53` among float costs,
+which `network_simplex` reads as given. The
 test
 [`tests/test_assignment.py`](../tests/test_assignment.py) runs this
 example, and checks every method against an enumeration of the

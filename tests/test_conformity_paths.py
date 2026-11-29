@@ -12,11 +12,10 @@ from collections.abc import Callable, Collection, Sequence
 
 import networkx as nx
 import pytest
-import scipy
 from conformity import check_core, check_options, check_registry
 from hypothesis import given
 from hypothesis import strategies as st
-from oracles import graphs
+from oracles import graphs, scipy_engine
 
 from protee import paths, results, routes
 from protee.graph import Digraph
@@ -195,7 +194,7 @@ def test_dijkstra_csgraph_conforms(case: Case, early: bool) -> None:
         "reached_nodes",
         "tight_arcs",
     }
-    assert r.engine == f"scipy {scipy.__version__}"
+    assert r.engine == scipy_engine()
     # Every distance is final, even with a target.
     expected = admitted_distances(g, w, s, excluded)
     assert {v: d for v, d in enumerate(r.distance) if d != math.inf} == expected

@@ -7,7 +7,10 @@ A NumPy integer becomes the Python int of the same value, exactly; a NumPy
 float (``float16``, ``float32`` or ``float64``) the Python float of the
 same value, exactly; a NumPy boolean a Python boolean. The methods then
 compute with Python numbers: an int sum never wraps around beyond
-``2**63``, and no NumPy rule of promotion applies. Any other object, a
+``2**63``, and no NumPy rule of promotion applies. A NumPy complex number
+becomes the Python complex of the same value, which the methods refuse
+as they refuse a Python complex: kept as it is, it would compare, and
+convert to a float with a warning only. Any other object, a
 ``numpy.longdouble`` included (no Python float holds it), is kept as it
 is, for the checks of the caller.
 
@@ -29,8 +32,8 @@ _EXACT_KINDS = "biuf"
 
 
 def python_number[T](x: T) -> T:
-    """``x`` as a Python number when it is a NumPy boolean, integer or float
-    (not ``longdouble``); ``x`` itself otherwise."""
+    """``x`` as a Python number when it is a NumPy boolean, integer, float
+    (not ``longdouble``) or complex number; ``x`` itself otherwise."""
     np = sys.modules.get("numpy")
     if np is None or not isinstance(x, np.generic):
         return x
@@ -41,6 +44,8 @@ def python_number[T](x: T) -> T:
         return cast("T", int(x))
     if isinstance(x, np.floating) and not isinstance(x, np.longdouble):
         return cast("T", float(x))
+    if isinstance(x, np.complexfloating):
+        return cast("T", complex(x))
     return x
 
 

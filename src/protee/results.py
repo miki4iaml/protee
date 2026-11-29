@@ -335,11 +335,15 @@ class ResultCore:
     version : str
         Version of protee that produced the result.
     engine : str, optional
-        The external engine of a method backed by one, and its version
-        (``"scipy 1.18.1"``); ``None`` for a method in pure Python. Such a
-        method is deterministic for a given version of its engine; its
-        status, value and certificates do not depend on it. Not part of
-        :attr:`inputs`.
+        The external engine of a method backed by one, its version, the
+        operating system and the processor architecture of the process
+        (``"scipy 1.18.1 (win32, amd64)"``); ``None`` for a method in pure
+        Python. It does not name the build of the engine. Such a method
+        gives the same result on the same inputs with the same installation
+        of its engine. Its status, its optimal value and its certificates of
+        infeasibility and unboundedness never depend on the engine; a
+        solution among several optima, and its dual values, may. Not part
+        of :attr:`inputs`.
     bound : int or float, optional
         A bound on the optimal value, when the method computes one.
     gap : int or float, optional
@@ -397,16 +401,17 @@ class ResultCore:
 
         The same call on the same inputs gives the same result, counters
         included; for a method backed by an external engine, with the same
-        version of the engine (:attr:`engine`, which the fingerprint
-        leaves out). Two results with the same fingerprint and the same
-        version answer the same question on the same inputs: the same
-        status and, for an exact method, the same optimal value. Their
+        installation of it (:attr:`engine` names its version, the operating
+        system and the processor architecture, and the fingerprint leaves
+        it out). Two results with the same fingerprint and
+        the same version answer the same question on the same inputs: the
+        same status and, for an exact method, the same optimal value. Their
         solution and counters may still differ after a warm start of a
-        prepared problem (``protee.flow.prepare``), when several optima
-        exist. Conflicts and relaxations are apart: their feasibility test
-        and cost function, callables, are not part of the fingerprint, so
-        two calls with different tests share it, and their results may
-        differ in anything the test decides.
+        prepared problem (``protee.flow.prepare``), or under another engine,
+        when several optima exist. Conflicts and relaxations are apart:
+        their feasibility test and cost function, callables, are not part
+        of the fingerprint, so two calls with different tests share it, and
+        their results may differ in anything the test decides.
 
         Raises
         ------

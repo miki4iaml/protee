@@ -711,7 +711,7 @@ def test_the_matrix_escapes_its_texts_and_needs_no_graphviz(
         viz.render_matrix_svg(doc, order_by="rank")
 
 
-# Findings of the review of the lot ----------------------------------------
+# Corner cases of the rendering -----------------------------------------------
 
 
 def test_any_spelling_of_ortho_is_drawn_apart(monkeypatch: pytest.MonkeyPatch) -> None:

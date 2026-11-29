@@ -29,6 +29,7 @@ from oracles import (
     networkx_oracle,
     problems,
     same_value,
+    scipy_engine,
 )
 
 from protee import _csgraph
@@ -51,7 +52,7 @@ from protee.graph import Digraph
 METHOD = "successive_shortest_paths_csgraph"
 TRIANGLE = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
 EXAMPLE = FlowProblem(TRIANGLE, upper=(2, 2, 1), cost=(1, 1, 3), supply=(3, 0, -3))
-ENGINE = f"scipy {scipy.__version__}"
+ENGINE = scipy_engine()
 # The largest absolute sum S of int costs with 3 S below 2**53.
 LARGEST = (2**53 - 1) // 3
 
@@ -330,15 +331,37 @@ def test_an_unbounded_problem_is_found_before_the_domain_is_checked() -> None:
 
 
 def test_floats_and_ints_among_floats() -> None:
-    # A float among the costs: every cost is read as a float, an int
-    # beyond 2**53 included.
+    # A float among the costs: every cost is read as a float, each int
+    # exactly up to 2**53 in absolute value.
     two = Digraph.from_arcs(2, [(0, 1), (0, 1)])
-    mixed = FlowProblem(two, upper=(1, 1), cost=(2**60, 0.5), supply=(1, -1))
+    mixed = FlowProblem(two, upper=(1, 1), cost=(2**53, 0.5), supply=(1, -1))
     found = solve(mixed, method=METHOD)
     assert (found.flow, found.objective) == ((0, 1), 0.5)
     high = solve(mixed.with_cost(mixed.cost, "max"), method=METHOD)
-    assert (high.flow, high.objective) == ((1, 0), 2**60)
-    assert _csgraph.costs_refusal([2**60, 0.5]) is None
+    assert (high.flow, high.objective) == ((1, 0), 2**53)
+    assert _csgraph.costs_refusal([2**53, 0.5]) is None
+    assert _csgraph.costs_refusal([-(2**53), 0.5]) is None
+    # Beyond, whatever its sign or its position, refused: a float may not
+    # hold it. successive_shortest_paths reads it as given.
+    for cost in ((2**60, 0.5), (0.5, -(2**53) - 1), (2**70, 0.5)):
+        beyond = mixed.with_cost(cost)
+        big = next(c for c in cost if isinstance(c, int))
+        message = (
+            "successive_shortest_paths_csgraph reads costs that hold a float as "
+            f"floats, and the int cost of arc {cost.index(big)}, {big}, is beyond "
+            "2**53 in absolute value, where floats do not hold every int; use "
+            "successive_shortest_paths, which reads the costs as given"
+        )
+        with pytest.raises(_csgraph.CsgraphDomainError, match=re.escape(message)):
+            solve(beyond, method=METHOD)
+        assert solve(beyond, method="successive_shortest_paths").optimal
+        # Maximized, the refusal names the cost given, not its negation.
+        with pytest.raises(_csgraph.CsgraphDomainError, match=re.escape(message)):
+            solve(beyond.with_cost(cost, "max"), method=METHOD)
+    # An int beyond the float range among floats: refused by the problem
+    # itself, for every method.
+    with pytest.raises(ValueError, match="an int beyond the float range"):
+        mixed.with_cost((10**400, 0.5))
 
 
 def test_the_domain_of_the_structure() -> None:
@@ -432,6 +455,26 @@ def test_wrong_distances_of_scipy_are_reported(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(_csgraph, "dijkstra", zero)
     with pytest.raises(RuntimeError, match="do not close on the weights"):
+        solve(EXAMPLE, method=METHOD)
+
+
+def test_a_target_scipy_does_not_reach_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Distances at inf but for the sources: no target reached, the problem
+    # would be found infeasible. The distances are checked minimal first.
+    real = scipy.sparse.csgraph.dijkstra
+
+    def lost(matrix: Any, **kwargs: Any) -> Any:
+        found = real(matrix, **kwargs)
+        if not kwargs.get("unweighted"):
+            found[found > 0] = math.inf
+        return found
+
+    monkeypatch.setattr(_csgraph, "dijkstra", lost)
+    with pytest.raises(
+        RuntimeError, match=re.escape("SciPy's distances are not minimal: node 1")
+    ):
         solve(EXAMPLE, method=METHOD)
 
 

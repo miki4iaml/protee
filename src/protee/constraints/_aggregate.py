@@ -517,7 +517,8 @@ class _Context:
         result = _compute(rule, part.used, of.name, limit)
         if part.pending:
             # The known inputs, and the bounds of the unknown ones, bound an
-            # envelope; DD9: only the last label of an order decides.
+            # envelope; the unknown does not propagate where the known values
+            # decide already: only the last label of an order decides.
             floor, records = _floor(rule, part.used, part.unknown, of)
             part = replace(part, conversions=part.conversions + records)
             if (

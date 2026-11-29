@@ -8,7 +8,8 @@ Named methods, chosen explicitly by the caller (see :func:`methods`):
 - :func:`dijkstra`, for non-negative arc weights;
 - :func:`dijkstra_csgraph`, the same algorithm by SciPy
   (``scipy.sparse.csgraph``, compiled), for non-negative weights in its
-  domain: ints whose sum stays below ``2**53``, or floats;
+  domain: ints whose sum stays below ``2**53``, or floats (an int among
+  them at most ``2**53``);
 - :func:`bellman_ford`, for any weights: the status is ``unbounded``, with
   a :class:`NegativeCycle`, when a cycle of negative weight is reachable
   from the sources;
@@ -87,8 +88,10 @@ _METHODS: Mapping[str, MethodInfo] = MappingProxyType(
             guarantee=Guarantee(
                 GuaranteeKind.EXACT,
                 "exact distances, all final, and a canonical shortest path tree "
-                "from the sources: exact on int weights summing below 2**53, the "
-                "distances of dijkstra on floats; other numbers refused",
+                "from the sources, the weights of the arcs not excluded deciding: "
+                "exact on ints summing below 2**53; on weights that hold a float, "
+                "read as floats, every int among them at most 2**53, the "
+                "distances of dijkstra on the same floats; other numbers refused",
             ),
             complexity="O((n + m) log n)",
             reference="Dijkstra (1959); SciPy, scipy.sparse.csgraph.dijkstra "
@@ -218,8 +221,9 @@ class ShortestPaths(ResultCore):
     ``tight_arcs`` (the arcs on a shortest path, see
     :func:`dijkstra_csgraph`). ``inputs`` covers the graph, the weights
     and the sources, with the target and the excluded arcs for
-    :func:`dijkstra` and :func:`dijkstra_csgraph`; ``engine`` (SciPy and
-    its version, for :func:`dijkstra_csgraph`) is outside it.
+    :func:`dijkstra` and :func:`dijkstra_csgraph`; ``engine`` (SciPy, its
+    version, the operating system and the processor architecture, for
+    :func:`dijkstra_csgraph`) is outside it.
     """
 
     sources: tuple[int, ...]
@@ -747,15 +751,21 @@ def dijkstra_csgraph(
     The same parameters and result as :func:`dijkstra`: only the name of
     the method changes. SciPy (``scipy.sparse.csgraph.dijkstra``, compiled)
     computes the distances in 64-bit floats; protee checks the domain
-    before, and rebuilds the shortest path tree from the distances after.
+    before, checks the distances after, and rebuilds the shortest path
+    tree from them.
 
     Parameters
     ----------
     graph : Digraph
     weight : sequence of int or float
-        One non-negative weight per arc: ints (booleans included) whose
-        sum over the arcs not excluded stays below ``2**53``, or floats. A
-        NumPy array of one dimension is accepted, as a list is.
+        One non-negative weight per arc. Over the arcs not excluded, the
+        domain: ints (booleans included) whose sum stays below ``2**53``;
+        or weights that hold a float, every int among them at most
+        ``2**53``. The weight of an excluded arc, never read, only needs
+        what :func:`dijkstra` needs: a real number, non-negative and
+        finite (a fraction or a decimal included). A NumPy array of one
+        dimension is accepted, as a list is; NumPy numbers are read as the
+        Python numbers of the same values.
     source : int or iterable of int
         One source, or several sources all at distance 0.
     target : int, optional
@@ -773,22 +783,31 @@ def dijkstra_csgraph(
         ``csr_arcs``, ``reached_nodes``, ``tight_arcs``
         (:class:`ShortestPaths`), which count the work of protee around
         SciPy and do not compare with those of :func:`dijkstra`. ``engine``:
-        ``"scipy"`` and its version.
+        ``"scipy"``, its version, the operating system and the processor
+        architecture.
 
     Raises
     ------
     ValueError
-        As :func:`dijkstra`: a weight negative or not finite, float weights
-        whose absolute sum over the arcs not excluded is beyond the float
-        range, a source, the target or an excluded arc that does not exist;
-        and weights that are not one value per arc in one dimension. For
-        weights outside the domain, which :func:`dijkstra` computes
-        exactly, a subclass of ``ValueError`` (``CsgraphDomainError``),
-        whose message names the first such weight, or the sum, and points
-        to :func:`dijkstra`: a ``fractions.Fraction``, a
-        ``decimal.Decimal``, an int beyond 64 bits, a ``numpy.longdouble``
-        or any other type, or int weights of the arcs not excluded that sum
-        to ``2**53`` or more.
+        As :func:`dijkstra`, and checked first: a weight negative or not
+        finite, weights of the arcs not excluded, one of them not an int,
+        whose absolute sum is beyond the float range, a source, the target
+        or an excluded arc that does not exist; and weights that are not
+        one value per arc in one dimension. Then for weights outside the
+        domain, which :func:`dijkstra` accepts and reads as given, with a
+        message that names the first such weight, or the sum, and points
+        to :func:`dijkstra`, all on the arcs not excluded: a
+        ``fractions.Fraction``, a ``decimal.Decimal``, a
+        ``numpy.longdouble``; int weights that sum to ``2**53`` or more; an
+        int beyond ``2**53`` among weights that hold a float. A
+        ``decimal.Decimal`` does not mix with floats or fractions, in
+        :func:`dijkstra` either: a ``TypeError`` when a path adds them.
+    TypeError
+        If a weight is not a real number (a string, a complex number,
+        NumPy's included), as :func:`dijkstra`.
+    RuntimeError
+        If SciPy's distances are not the shortest ones: never expected,
+        never a wrong result.
 
     Notes
     -----
@@ -800,9 +819,21 @@ def dijkstra_csgraph(
     computes along a path is exact: the distances are those of
     :func:`dijkstra`, as ints. On floats, they are the distances of
     :func:`dijkstra` on the same floats, to the bit: Dijkstra computes the
-    least fixed point of the relaxation, whatever its order. A list that
-    mixes ints and floats is read as floats, each int to the nearest
-    float.
+    least fixed point of the relaxation, whatever its order. Weights that
+    hold a float on an arc not excluded are read as floats, each int
+    exactly (at most ``2**53``): the distances are those of
+    :func:`dijkstra` on these floats, which may differ from those of
+    :func:`dijkstra` on the weights as given, whose sums of ints stay exact
+    until a float joins them. Ints are read as ints, never as floats,
+    whatever their size: ``[1, 2**63 + 1]`` sums beyond ``2**53``, and is
+    refused. An excluded arc decides nothing: its weight is never read.
+
+    **Check.** SciPy's distances are checked before the tree is built:
+    every source at 0, no distance negative, no arc not excluded reaching
+    its head below its distance (an unreached node counting at ``inf``),
+    and every node at a finite distance with a tight path from a source.
+    Together, they prove them the least fixed point of the relaxation;
+    otherwise a ``RuntimeError``.
 
     **Canonical tree.** An arc ``a = (u, v)`` not excluded is tight when
     ``distance[u] + weight[a] == distance[v]``, in floats; the depth of a
@@ -812,12 +843,13 @@ def dijkstra_csgraph(
     left to right to the distance of its end, as for :func:`dijkstra`;
     cycles of weight zero, and weights absorbed by a larger one in floats,
     never close a cycle of the tree. The tree may differ from that of
-    :func:`dijkstra`, never its distances.
+    :func:`dijkstra`, never its distances on the same numbers.
 
     **Determinism.** The tree depends on the distances only, which depend
     on the inputs only: every field of the result but ``engine`` is the
-    same whatever the version of SciPy. ``engine`` records that version,
-    outside ``inputs``.
+    same whatever the engine (its version, its build, the operating
+    system, the processor architecture). ``engine`` names it, outside
+    ``inputs``.
 
     The array view of the graph is built at the first call, and kept in
     the graph for the next ones.
@@ -827,12 +859,14 @@ def dijkstra_csgraph(
 
     skip = _csgraph.excluded_mask(graph.m, excluded)
     w = _csgraph.weight_array(weight, graph.m)
+    # The checks of dijkstra first, in its order (the weights, the sources,
+    # the target); the refusal of the domain, which points to it, after.
     refusal = _csgraph.dijkstra_refusal(w, skip)
-    if refusal is not None:
-        raise _csgraph.CsgraphDomainError(refusal)
     sources = _source_nodes(graph, source)
     if target is not None:
         _node(graph, target, "target")
+    if refusal is not None:
+        raise _csgraph.CsgraphDomainError(refusal)
     run = _csgraph.shortest_paths(array_view(graph), w, skip, sources)
     return ShortestPaths(
         status=Status.OPTIMAL,

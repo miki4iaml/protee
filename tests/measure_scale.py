@@ -19,7 +19,8 @@ flows have unit capacities; ``--varied`` adds capacities drawn from 1 to
 3 disjoint paths of minimum length (by arcs, by nodes) are measured each
 in a process of their own, which generates the graph and runs one
 method: its peak memory is that of the method on the graph, the graph
-included (the checkpoint of the lot: 5 s and 500 MB). ``--highs`` adds
+included, to compare with the landmark of ``docs/scale.md`` (about 5 s,
+in no more memory than the method in pure Python). ``--highs`` adds
 them by ``highs``, the linear program solved by HiGHS: over two minutes a
 pass by the arcs on the reference graph.
 """

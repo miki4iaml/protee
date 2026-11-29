@@ -414,7 +414,8 @@ def test_propagate_leaves_an_envelope_to_be_set_with_its_bound() -> None:
 
 
 def test_propagate_is_decided_by_the_last_label_of_the_order() -> None:
-    # DD9: B is already at C70, the most demanding label.
+    # The known values decide already, the unknown does not propagate: B
+    # is already at C70, the most demanding label.
     rule = Aggregation.strictest("load_class", CLASSES)
     d = derive(MIXED, {"load_class": rule})
     value = d["load_class"]
@@ -953,8 +954,8 @@ def test_a_derived_value_to_be_set_names_the_members_without_a_value() -> None:
     graph, data = arcs([3.0, 4.0, None])
     d = derive(MIXED, {"width": MAX("width")})
     resolved = resolve_values([d.values], WIDTH_REQS)
-    # A1: the bound of the known members, 3.5 m by B, fails the first arc
-    # already; the others stay unknown.
+    # A partial envelope is bounded by its known members: the bound, 3.5 m
+    # by B, fails the first arc already; the others stay unknown.
     effect = evaluate(WIDTH_REQ, graph, data, resolved)
     assert effect.not_applicable is None
     assert effect.verdict is not None
@@ -1332,10 +1333,11 @@ def test_the_envelope_is_exact_for_a_threshold(
     if len(known) == len(widths):
         assert verdicts(PROPAGATE) == conjunction(known)
         return
-    # A1: under propagate, a member without a width decides an arc only
-    # where every width decides it alike, the least and the largest for a
-    # threshold; the envelope is the Kleene conjunction of the members: a
-    # known member fails an arc for certain, an arc without a limit passes.
+    # A partial envelope: under propagate, a member without a width decides
+    # an arc only where every width decides it alike, the least and the
+    # largest for a threshold; the envelope is the Kleene conjunction of the
+    # members: a known member fails an arc for certain, an arc without a
+    # limit passes.
     low, high = _verdicts(-math.inf, graph, data), _verdicts(math.inf, graph, data)
     unknown = [a if a == b else Verdict.UNKNOWN for a, b in zip(low, high, strict=True)]
     each = [unknown, *(_verdicts(w, graph, data) for w in known)]

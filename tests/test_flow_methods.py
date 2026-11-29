@@ -267,11 +267,12 @@ LIMIT = r"16 \(n \+ 1\) \(m \+ n\) times the largest absolute cost"
 def test_float_costs_too_large_for_float_sums_are_refused(
     method: str, options: dict[str, str]
 ) -> None:
-    # DE15. A ring of 100 arcs at -1e306, without upper bounds, is
-    # unbounded. Bellman-Ford's distances reached -inf after two passes,
-    # where -inf + w < -inf no longer holds: the improving cycle was hidden,
-    # and the problem came out optimal. Such costs are now refused before
-    # any solve, as the public bellman_ford refuses such weights.
+    # Float costs whose sums could overflow are refused. A ring of 100
+    # arcs at -1e306, without upper bounds, is unbounded. Bellman-Ford's
+    # distances reached -inf after two passes, where -inf + w < -inf no
+    # longer holds: the improving cycle was hidden, and the problem came
+    # out optimal. Such costs are now refused before any solve, as the
+    # public bellman_ford refuses such weights.
     ring = Digraph.from_arcs(100, [(v, (v + 1) % 100) for v in range(100)])
     p = FlowProblem(ring, cost=(-1e306,) * 100)
     with pytest.raises(ValueError, match=LIMIT):
@@ -335,9 +336,10 @@ def test_big_m_of_the_network_simplex_stays_finite(
 def test_the_kernel_of_prepared_solve_finds_what_solve_finds(
     method: str, options: dict[str, str], problem: FlowProblem, costs: list[list[int]]
 ) -> None:
-    # DE14: Prepared._solve does the work of Prepared.solve without the
-    # objective nor the result: the same statuses, flows, potentials,
-    # certificates and counters, warm starts included.
+    # Each new cost vector costs a solve, no result built: Prepared._solve
+    # does the work of Prepared.solve without the objective nor the result,
+    # with the same statuses, flows, potentials, certificates and counters,
+    # warm starts included.
     m = problem.graph.m
     public = prepare(problem, method=method, **options)
     kernel = prepare(problem, method=method, **options)

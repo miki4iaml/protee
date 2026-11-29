@@ -188,7 +188,7 @@ def test_missing_attribute_gives_unknown_in_scope() -> None:
 
 
 def test_value_to_be_set_makes_the_effect_not_applicable() -> None:
-    # A5: a value to be set is never decided silently.
+    # A value to be set is never decided silently.
     e = evaluate(MASS, LINE, line_data(mass_limit=[1, 2, 3]), resolved(mass=None))
     assert e.not_applicable == "value of 'vehicle_mass' to be set"
     assert e.verdict is None
@@ -483,7 +483,7 @@ def verdict_effect(rid: str, verdicts: list[int]) -> Effect:
 
 
 def test_policies_for_the_unknown() -> None:
-    # A3: the unknown is declared, counted, and handled by a stated policy.
+    # The unknown is declared, counted, and handled by a stated policy.
     effects = [verdict_effect("A", [2, 1, 0]), verdict_effect("B", [2, 2, 1])]
     excl = compose(LINE, effects, policy=UnknownPolicy.EXCLUDE)
     assert excl.excluded == (1, 2)
@@ -507,7 +507,8 @@ def test_policies_for_the_unknown() -> None:
 
 
 def test_caps_compose_by_their_minimum() -> None:
-    # A6: two speed caps on the same arc give the lower one.
+    # Effects compose by rule: two speed caps on the same arc give the
+    # lower one.
     a = effect("A", EffectKind.COST_TERM, 3, cap=[50, math.inf, 70])
     b = effect(
         "B",

@@ -48,18 +48,23 @@ def repeated_columns(capacity: Sequence[int], r: int) -> list[int]:
     return [j for j, k in enumerate(capacity) for _ in range(min(k, r))]
 
 
-def assign(rows: Sequence[Sequence[Number]], owner: Sequence[int]) -> list[int] | None:
+def assign(
+    rows: Sequence[Sequence[Number]], owner: Sequence[int], capacity: Sequence[int]
+) -> list[int] | None:
     """The column of each row in an optimal assignment, by SciPy; ``None``
     when the rows cannot all be assigned.
 
     Without checks: at least as many repeated columns as rows, and costs in
-    the domain of the method. ``math.inf`` marks a forbidden pair.
+    the domain of the method. ``math.inf`` marks a forbidden pair. SciPy's
+    answer is checked to be an assignment: each row once, no forbidden
+    pair, no column beyond its capacity; :func:`dual_values` then proves
+    it optimal.
 
     Raises
     ------
     RuntimeError
-        If SciPy leaves a row out, or assigns a forbidden pair (never
-        expected).
+        If SciPy does not assign each row once, assigns a forbidden pair,
+        or puts more rows in a column than its capacity (never expected).
     """
     r = len(rows)
     cost = np.array(rows, dtype=np.float64).reshape(r, -1)[:, owner]
@@ -69,13 +74,24 @@ def assign(rows: Sequence[Sequence[Number]], owner: Sequence[int]) -> list[int] 
         if str(error) == _INFEASIBLE:
             return None
         raise
-    assigned = cost[found_rows, found_columns]
-    if len(found_rows) != r or not np.isfinite(assigned).all():
+    if not np.array_equal(found_rows, np.arange(r)):
         raise RuntimeError(
-            "SciPy's assignment leaves a row out or takes a forbidden pair: "
-            f"{len(found_rows)} rows assigned out of {r}"
+            "SciPy's assignment does not assign each row once: it returns the "
+            f"rows {np.asarray(found_rows).tolist()}, for {r} rows"
         )
+    if not np.isfinite(cost[found_rows, found_columns]).all():
+        raise RuntimeError("SciPy's assignment takes a forbidden pair")
     columns = np.asarray(owner, dtype=np.intp)[found_columns]
+    load = np.bincount(columns, minlength=len(capacity))
+    # At most r rows in a column: a capacity beyond r is read as r.
+    places = np.array([min(k, r) for k in capacity], dtype=np.int64)
+    over = np.flatnonzero(load > places)
+    if over.size:
+        j = int(over[0])
+        raise RuntimeError(
+            f"SciPy's assignment puts {int(load[j])} rows in column {j}, of "
+            f"capacity {capacity[j]}"
+        )
     return [int(j) for j in columns]
 
 

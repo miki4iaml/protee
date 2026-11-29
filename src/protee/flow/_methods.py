@@ -81,9 +81,11 @@ def _zero_counters(method: str) -> dict[str, int]:
 
 
 def engine(method: str) -> str | None:
-    """The external engine of the minimum cost flow ``method`` and its
-    version: SciPy for a method backed by it, one that ``dinic_csgraph``
-    supports (:data:`SUPPORT`); ``None`` for a method in pure Python."""
+    """The external engine of the minimum cost flow ``method``, its version,
+    the operating system and the processor architecture: SciPy for a
+    method backed by it, one that
+    ``dinic_csgraph`` supports (:data:`SUPPORT`); ``None`` for a method in
+    pure Python."""
     if SUPPORT[method] != "dinic_csgraph":
         return None
     from protee._csgraph import ENGINE
@@ -348,7 +350,8 @@ class _PreparedSuccessiveShortestPathsCsgraph(Prepared):
                 normal.n, view.tails, view.heads, normal.cap, normal.supply
             )
         cost = signed_costs(problem)
-        refusal = _csgraph.costs_refusal(cost)
+        # The costs given, which the refusal names; the same absolute values.
+        refusal = _csgraph.costs_refusal(problem.cost)
         if refusal is not None:
             raise _csgraph.CsgraphDomainError(refusal)
         tolerance = tolerance_for(cost) * (normal.n + 2)
@@ -399,10 +402,10 @@ def prepare(problem: FlowProblem, *, method: str, **options: object) -> Prepared
         hide an improving cycle (int costs are exact, whatever their size).
         The domain of ``successive_shortest_paths_csgraph`` is checked at
         its first solve (see :func:`solve`). For ``highs``, numbers outside
-        its domain (see :func:`solve`), which ``network_simplex`` computes
-        exactly, raise a subclass of ``ValueError``
-        (``CsgraphDomainError``), at :func:`prepare` for the bounds and the
-        supplies, at each solve for the costs.
+        its domain (see :func:`solve`), which ``network_simplex`` reads as
+        given, are refused with a message that points to it, at
+        :func:`prepare` for the bounds and the supplies, at each solve for
+        the costs.
     TypeError
         If an option does not belong to the method.
     """
@@ -444,10 +447,9 @@ def solve(problem: FlowProblem, *, method: str, **options: object) -> FlowResult
         As :func:`prepare`; or if, with float costs, the optimal objective
         is beyond the float range. For
         ``successive_shortest_paths_csgraph``, numbers outside its domain,
-        which ``successive_shortest_paths`` computes exactly, raise a
-        subclass of ``ValueError`` (``CsgraphDomainError``) whose message
-        names the sum beyond it; likewise for ``highs``, pointing to
-        ``network_simplex``.
+        which ``successive_shortest_paths`` reads as given, with a message
+        that names the sum or the int beyond it and points to that method;
+        likewise for ``highs``, pointing to ``network_simplex``.
     RuntimeError
         For ``highs``, if the answer of HiGHS fails protee's checks, or if
         HiGHS reports unbounded a problem with float costs where no cycle
@@ -471,8 +473,9 @@ def solve(problem: FlowProblem, *, method: str, **options: object) -> FlowResult
 
     *Domain.* Int costs whose absolute sum ``S`` keeps ``3 S`` below
     ``2**53``: the potentials stay within ``S`` and the reduced costs
-    within ``3 S``, so that every sum SciPy computes is exact; or float
-    costs, an int among them read as the nearest float. The capacities
+    within ``3 S``, so that every sum SciPy computes is exact; or costs
+    that hold a float, read as floats, every int among them at most
+    ``2**53`` in absolute value, which a float holds. The capacities
     and the absolute supplies of the standard form (lower bounds removed,
     an arc without upper bound at the capacity ``big`` that no optimal
     flow reaches) sum below ``2**62``; fewer than ``2**30`` arcs. The
@@ -483,10 +486,11 @@ def solve(problem: FlowProblem, *, method: str, **options: object) -> FlowResult
 
     *Determinism.* SciPy's distances are unique, and the tree, the target
     and the flow pushed depend on them only: every field of the result but
-    ``engine`` is the same whatever the version of SciPy. The flow may
-    differ from that of ``successive_shortest_paths`` when several optima
-    exist (the two break ties between targets and paths differently), never
-    the optimal value.
+    ``engine`` is the same whatever the engine (its version, its build,
+    the operating system, the processor architecture). The flow may differ
+    from that of
+    ``successive_shortest_paths`` when several optima exist (the two break
+    ties between targets and paths differently), never the optimal value.
 
     **highs.** The linear program on the node-arc incidence matrix,
     solved by the dual simplex of HiGHS (``scipy.optimize.linprog``,
@@ -504,18 +508,20 @@ def solve(problem: FlowProblem, *, method: str, **options: object) -> FlowResult
     *Domain.* HiGHS computes in floats: the absolute values of the bounds
     and the supplies must sum below ``2**53``, and so must those of int
     costs, so that every flow, potential and reduced cost of a basis is an
-    int that a float holds. Float costs are divided by a power of two
-    (exactly) to stay below 1, and HiGHS's dual tolerance is set below
-    that of protee's float methods. A cycle of arcs without upper bound
-    whose float cost is negative, but within that tolerance, is not
-    improving for protee: HiGHS may still report the problem unbounded,
-    and a ``RuntimeError`` then says so.
+    int that a float holds. Costs that hold a float are read as floats,
+    every int among them at most ``2**53`` in absolute value; they are
+    divided by a power of two (exactly) to stay below 1, and HiGHS's dual
+    tolerance is set below that of protee's float methods. A cycle of arcs
+    without upper bound whose float cost is negative, but within that
+    tolerance, is not improving for protee: HiGHS may still report the
+    problem unbounded, and a ``RuntimeError`` then says so.
 
     *Determinism.* The status, the optimal value and the certificates
     depend on the inputs only. When several optima exist, the flow and the
-    potentials are those of the basis where HiGHS stops: deterministic for
-    a given version of SciPy, recorded in ``engine`` (outside ``inputs``),
-    they may change with that version or with the platform.
+    potentials are those of the basis where HiGHS stops: the same with
+    the same installation of SciPy, they may change with its version, its
+    build, the operating system or the processor architecture (``engine``,
+    outside ``inputs``, names all but the build).
 
     Examples
     --------

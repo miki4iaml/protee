@@ -159,8 +159,8 @@ def test_generic_methods_edge_cases() -> None:
 
 
 def test_tier_is_computed_from_the_conditions() -> None:
-    # A7: the option needs works on a structure (tier 3); no label of the
-    # data decides its tier.
+    # The tier of a relaxed option is computed: the option needs works on a
+    # structure (tier 3); no label of the data decides its tier.
     tiers = [
         Tier(1, "detour", frozenset({"DETOUR"})),
         Tier(3, "works on a structure", frozenset({"WORKS", "DETOUR"})),
@@ -247,9 +247,9 @@ def search(policy: UnknownPolicy, method: str = "dijkstra") -> RouteSearch:
 
 
 def test_useful_failure_on_a_route() -> None:
-    # A6: the bans cut the target off; the explanation names the
-    # requirements, and the relaxations are proposed, never a silent
-    # penalty.
+    # A ban is checked for feasibility: the bans cut the target off; the
+    # explanation names the requirements, and the relaxations are proposed,
+    # never a silent penalty.
     s = search(UnknownPolicy.EXCLUDE)
     assert s.solve().status is Status.INFEASIBLE
     assert s.ids == tuple(r.id for r in ROUTING)
@@ -358,7 +358,8 @@ def test_arcs_removed_is_a_difference_with_and_without() -> None:
 
 
 def test_lexicographic_search_minimizes_unknowns_first() -> None:
-    # A3: two routes, the shorter one through an arc of unknown membership.
+    # The unknown is counted and minimized first: two routes, the shorter
+    # one through an arc of unknown membership.
     graph = Digraph.from_arcs(4, [(0, 1), (1, 3), (0, 2), (2, 3)])
     data = ArcData(4, (Attribute.numeric("in_zone", [0, None, 0, 0]),))
     zone = requirement("Z", "zone_exclusion", attributes={"inside": "in_zone"})
@@ -570,9 +571,9 @@ def test_speed_cap_changes_the_route_and_its_duration() -> None:
 
 
 def test_forgetful_route_solver_is_caught() -> None:
-    # A1: the route of a solver that ignored the cap, verified with the
-    # weights it used, is not applied; with the capped weights, it is not
-    # optimal.
+    # The status comes from verification: the route of a solver that
+    # ignored the cap, verified with the weights it used, is not applied;
+    # with the capped weights, it is not optimal.
     s = capped()
     forgot = s.solve(["OBJ"])
     assert forgot is not None

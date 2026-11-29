@@ -41,7 +41,7 @@ from scipy.optimize import linprog
 from scipy.sparse import csc_array
 
 from protee._arrays import array_view
-from protee._csgraph import CsgraphDomainError
+from protee._csgraph import CsgraphDomainError, float_ints_refusal
 from protee.flow._methods import Prepared
 from protee.flow._normal import signed_costs, tolerance_for
 from protee.flow._problem import FlowProblem
@@ -90,10 +90,12 @@ def cost_refusal(cost: Sequence[Number]) -> str | None:
     every potential of a basis, and every reduced cost, is an int that a
     float holds exactly (each is a sum of costs of distinct arcs); or costs
     with a float, which every minimum cost flow method bounds
-    (:func:`~protee.flow._normal.check_float_costs`).
+    (:func:`~protee.flow._normal.check_float_costs`), read as floats, every
+    int among them at most ``2**53`` in absolute value, which a float holds
+    (:func:`~protee._csgraph.float_ints_refusal`).
     """
     if not all(isinstance(c, int) for c in cost):
-        return None
+        return float_ints_refusal("highs", "network_simplex", cost)
     total = sum(abs(c) for c in cost)
     if total >= _EXACT:
         return (
@@ -250,9 +252,9 @@ class PreparedHighs(Prepared):
 
     Raises
     ------
-    CsgraphDomainError
-        A ``ValueError``, if the bounds, the supplies or the costs are
-        outside the domain of ``highs``.
+    ValueError
+        If the bounds, the supplies or the costs are outside the domain of
+        ``highs``.
     """
 
     def __init__(self, problem: FlowProblem, method: MethodInfo) -> None:

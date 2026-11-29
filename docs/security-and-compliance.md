@@ -425,8 +425,8 @@ version.
   derived value keeps its derivation (the rule, the members that fix it,
   every input with its source and state, the assumptions, the conversions
   with their exact factors); each result records its provenance (method,
-  parameters, version, digests of its inputs, and the derivations of the
-  values it used).
+  parameters, version, external engine if any, digests of its inputs, and
+  the derivations of the values it used).
 - **Citing protee**: `CITATION.cff` [public], which gives the concept DOI
   `10.5281/zenodo.24619907`, standing for all versions; each version from
   0.2.0 has its own DOI (section 6).

@@ -8,12 +8,12 @@ the bound of ``greedy``, every refusal, and the guards around SciPy."""
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 import pytest
-import scipy
 from assignment_cases import (
     Matrix,
     check_assignment,
@@ -25,6 +25,7 @@ from assignment_cases import (
     networkx_value,
 )
 from hypothesis import example, given, settings
+from oracles import scipy_engine
 
 from protee import _csgraph
 from protee.flow import (
@@ -157,7 +158,7 @@ def test_seven_rows_four_columns_of_two_places() -> None:
     assert (jv.counters["lsa_calls"], jv.counters["matrix_columns"]) == (1, 8)
     assert jv.counters["hall_searches"] == 0
     assert 0 < jv.counters["dual_passes"] <= 7 + 4 + 2
-    assert jv.engine == f"scipy {scipy.__version__}"
+    assert jv.engine == scipy_engine()
     assert ns.engine is None
     assert greedy.engine is None
     # Targets 1 and 3 closed: seven places, but row 5 admits these two only.
@@ -321,6 +322,48 @@ def test_ints_beyond_the_domain_of_jonker_volgenant() -> None:
     exact = assignment(huge, method="network_simplex")
     assert exact.target == (0, 1)
     check_duals(huge, None, exact)
+
+
+def test_ints_among_float_costs_are_read_as_floats_up_to_2_53() -> None:
+    # Up to 2**53 in absolute value, every int is a float exactly.
+    within: Matrix = [[2**53, 0.5], [1.0, -(2**53)]]
+    found = assignment(within, method="jonker_volgenant")
+    assert (found.target, found.cost) == ((0, 1), 0.0)
+    assert found.cost == assignment(within, method="network_simplex").cost
+    # Beyond 2**53, whatever the sign or the place, refused: a float may
+    # not hold the int. network_simplex reads it as given.
+    for rows, at, big in (
+        ([[1.0, 2**53 + 1], [0.5, inf]], "[0][1]", 2**53 + 1),
+        ([[1.0, 0.5], [-(2**60), inf]], "[1][0]", -(2**60)),
+        ([[2**70, 0.5], [0.5, 1]], "[0][0]", 2**70),
+    ):
+        message = (
+            "jonker_volgenant reads costs that hold a float as floats, and the "
+            f"int cost{at}, {big}, is beyond 2**53 in absolute value, where floats "
+            "do not hold every int; use network_simplex, which reads the costs as "
+            "given"
+        )
+        with pytest.raises(_csgraph.CsgraphDomainError, match=re.escape(message)):
+            assignment(rows, method="jonker_volgenant")
+        assert assignment(rows, method="network_simplex").status is Status.OPTIMAL
+
+
+def test_a_refusal_never_points_to_a_method_that_refuses_the_costs() -> None:
+    # 10**306 among floats: beyond 2**53, but too large as well for the
+    # flow network of network_simplex. jonker_volgenant then raises the
+    # ValueError of network_simplex, not a refusal that points to it.
+    rows: Matrix = [[10**306, 0.5]]
+    message = "the float costs are too large for the flow computations"
+    with pytest.raises(ValueError, match=message) as info:
+        assignment(rows, method="jonker_volgenant")
+    assert not isinstance(info.value, _csgraph.CsgraphDomainError)
+    with pytest.raises(ValueError, match=re.escape(str(info.value))):
+        assignment(rows, method="network_simplex")
+    # 10**300: network_simplex computes it, and the refusal points to it.
+    smaller: Matrix = [[10**300, 0.5]]
+    with pytest.raises(_csgraph.CsgraphDomainError, match="use network_simplex"):
+        assignment(smaller, method="jonker_volgenant")
+    assert assignment(smaller, method="network_simplex").cost == 0.5
 
 
 def test_floats_too_large_for_a_method() -> None:
@@ -526,13 +569,40 @@ def test_other_errors_of_scipy_pass_through(monkeypatch: pytest.MonkeyPatch) -> 
         assignment([[1, 2], [2, 1]], method="jonker_volgenant")
 
 
-def test_scipy_leaving_a_row_out(monkeypatch: pytest.MonkeyPatch) -> None:
-    def partial(cost: Any) -> Any:
-        return np.array([0]), np.array([0])
+@pytest.mark.parametrize(
+    ("rows", "columns", "found"),
+    [([0], [0], "[0]"), ([0, 0], [0, 1], "[0, 0]"), ([1, 0], [1, 0], "[1, 0]")],
+    ids=["left-out", "twice", "out-of-order"],
+)
+def test_scipy_not_assigning_each_row_once(
+    monkeypatch: pytest.MonkeyPatch, rows: list[int], columns: list[int], found: str
+) -> None:
+    def wrong(cost: Any) -> Any:
+        return np.array(rows), np.array(columns)
 
-    monkeypatch.setattr(lsa, "linear_sum_assignment", partial)
-    with pytest.raises(RuntimeError, match="1 rows assigned out of 2"):
+    monkeypatch.setattr(lsa, "linear_sum_assignment", wrong)
+    message = f"does not assign each row once: it returns the rows {found}, for 2 rows"
+    with pytest.raises(RuntimeError, match=re.escape(message)):
         assignment([[1, 2], [2, 1]], method="jonker_volgenant")
+
+
+def test_scipy_filling_a_column_beyond_its_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Both rows in column 0, of capacity 1: infeasible, yet no residual
+    # cycle of negative cost would show it (the column has no arc to the
+    # sink). The load is checked before the dual values.
+    def crowded(cost: Any) -> Any:
+        return np.arange(len(cost)), np.zeros(len(cost), dtype=np.intp)
+
+    monkeypatch.setattr(lsa, "linear_sum_assignment", crowded)
+    with pytest.raises(
+        RuntimeError, match=re.escape("puts 2 rows in column 0, of capacity 1")
+    ):
+        assignment([[1, 9], [1, 9]], method="jonker_volgenant")
+    # Repeated by its capacity, a column of capacity 2 takes both.
+    found = assignment([[1, 9], [1, 9]], capacity=[2, 1], method="jonker_volgenant")
+    assert (found.target, found.cost) == ((0, 0), 2)
 
 
 def test_scipy_taking_a_forbidden_pair(monkeypatch: pytest.MonkeyPatch) -> None:

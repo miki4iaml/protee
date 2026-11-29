@@ -20,6 +20,9 @@ from __future__ import annotations
 
 import itertools
 import math
+import os
+import re
+import sys
 from collections import deque
 from collections.abc import Sequence
 from typing import Any, cast
@@ -36,6 +39,25 @@ from protee.flow import (
 from protee.flow._problem import Sense
 from protee.graph import Digraph
 from protee.results import ResultCore
+
+
+def scipy_engine() -> str:
+    """The engine of a method backed by SciPy, rebuilt from its documented
+    rule, apart from protee's code: SciPy's version, ``sys.platform``, and
+    the processor architecture of this process, which on Windows is that
+    of the interpreter (``sys.version`` names it) and elsewhere that of
+    ``os.uname()``."""
+    import scipy
+
+    if sys.platform == "win32":
+        named = re.search(r"\((AMD64|ARM64|ARM|Intel)\)\]", sys.version)
+        assert named is not None, sys.version
+        arch = {"AMD64": "amd64", "ARM64": "arm64", "ARM": "arm", "Intel": "x86"}
+        machine = arch[named.group(1)]
+    else:
+        machine = os.uname().machine.lower()
+    return f"scipy {scipy.__version__} ({sys.platform}, {machine})"
+
 
 type Number = int | float
 type Outcome = tuple[str, Number | None]

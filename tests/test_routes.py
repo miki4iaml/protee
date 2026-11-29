@@ -480,6 +480,17 @@ def test_k_shortest_path_costs_never_decrease(cents: list[int], k: int) -> None:
     assert costs == sorted(costs)
 
 
+def test_numpy_complex_numbers_are_refused_as_python_ones() -> None:
+    # Kept as NumPy numbers, they compared and turned into floats with a
+    # warning only: a complex probability came out.
+    line = Digraph.from_arcs(3, [(0, 1), (1, 2)])
+    for reliability in ([np.complex128(0.5), 1.0], np.array([0.5 + 0j, 1.0])):
+        with pytest.raises(TypeError, match="not supported"):
+            most_reliable_path(line, reliability, 0, 2)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="must be real number"):
+        k_shortest_paths(line, np.array([1 + 2j, 2]), 0, 2, 1)  # type: ignore[arg-type]
+
+
 def test_route_numpy_weights_sum_like_python_numbers() -> None:
     # NumPy integers beyond 2**63 wrapped around (2**62 + 2**62 gave
     # -2**63): every route function reads them as Python ints, and the
