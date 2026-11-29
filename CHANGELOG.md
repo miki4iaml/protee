@@ -16,9 +16,25 @@ and this project adheres to
   objective and the potentials that prove it; no pivot. A basis that breaks may still carry
   an optimal flow when it is degenerate, and the answer depends on the basis the last solve
   kept. For life-cycle profiles: which weightings keep the same optimal profile.
+- `protee.paths.dijkstra_csgraph`: Dijkstra by SciPy (`scipy.sparse.csgraph`), named beside
+  the pure-Python `dijkstra`, with the same parameters and result (`ShortestPaths`). Its
+  domain, stated in the registry: int weights whose sum over the arcs not excluded stays
+  below 2**53 (exact, int distances), or floats (the distances of `dijkstra` on the same
+  floats); fractions, decimals and larger sums are refused with a `ValueError` that points
+  to `dijkstra`. Every distance is final, even with a target. protee rebuilds the shortest
+  path tree from the distances (tight arcs, breadth first, smallest arc index): the same
+  whatever the version of SciPy. Its counters (`csgraph_calls`, `csr_arcs`,
+  `reached_nodes`, `tight_arcs`) count protee's work around SciPy and do not compare with
+  those of `dijkstra`.
+- `ResultCore.engine`: the external engine of a method backed by one, with its version
+  (`"scipy 1.18.1"`); `None` for the methods in pure Python. Such a method is deterministic
+  for a given version of its engine; the engine is part of the result, not of the
+  fingerprint of its inputs.
 
 ### Changed
 
+- The fingerprint of a result (`protee.constraints.Provenance.result`) covers the new field
+  `engine`: it changes for every result.
 - Fingerprints: a NumPy array of one dimension counts as the list of its values, whatever
   its dtype or byte order, and is hashed from its bytes; an array of more dimensions counts
   by its shape and its values. The fingerprint of an array changes (it included the dtype:

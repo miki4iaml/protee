@@ -15,7 +15,11 @@ Provisional API (until version 1.0).
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from protee._arrays import ArrayView
 
 __all__ = ["Digraph"]
 
@@ -72,6 +76,22 @@ class Digraph:
     # Fingerprint of the structure, computed once on first demand (see
     # protee._fingerprint); two threads that compute it write the same value.
     _fingerprint: str = field(default="", init=False, repr=False, compare=False)
+    # NumPy arrays of the structure, for the methods that call SciPy, built on
+    # first demand (see protee._arrays), as the fingerprint is; neither
+    # pickled nor copied.
+    _arrays: ArrayView | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+
+    def __getstate__(self) -> list[object]:
+        """The fields, but the array view: a pickle or a copy stays small,
+        and loading it does not need NumPy."""
+        return [getattr(self, name) for name in _STATE]
+
+    def __setstate__(self, state: list[object]) -> None:
+        for name, value in zip(_STATE, state, strict=True):
+            object.__setattr__(self, name, value)
+        object.__setattr__(self, "_arrays", None)
 
     def __post_init__(self) -> None:
         # Copies: a list passed by the caller could change afterwards.
@@ -192,3 +212,7 @@ class Digraph:
     def reverse(self) -> Digraph:
         """Same nodes and arc numbering, every arc reversed."""
         return Digraph(self.n, self.heads, self.tails, self.labels)
+
+
+#: The fields a pickle or a copy keeps: every field but the array view.
+_STATE = tuple(f.name for f in fields(Digraph) if f.name != "_arrays")

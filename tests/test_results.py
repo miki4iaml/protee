@@ -129,6 +129,34 @@ def test_a_result_is_a_value() -> None:
     assert hash(pickle.loads(pickle.dumps(cut))) == hash(cut)
 
 
+def test_the_engine_is_part_of_the_value_not_of_the_inputs() -> None:
+    # DE18: a method backed by an external engine is deterministic for a
+    # given version of it; the result records that version, which the
+    # fingerprint of the inputs leaves out.
+    g = Digraph.from_arcs(2, [(0, 1)])
+    pure = ResultCore(
+        status=Status.OPTIMAL, method="m", guarantee=EXACT, _sources=(g, (1.0,))
+    )
+    backed = ResultCore(
+        status=Status.OPTIMAL,
+        method="m",
+        guarantee=EXACT,
+        engine="scipy 1.18.1",
+        _sources=(g, (1.0,)),
+    )
+    assert pure.engine is None
+    assert backed.engine == "scipy 1.18.1"
+    assert backed != pure
+    assert backed.inputs == pure.inputs
+    for again in (pickle.loads(pickle.dumps(backed)), copy.deepcopy(backed)):
+        assert again == backed
+        assert hash(again) == hash(backed)
+        assert again.engine == "scipy 1.18.1"
+    assert dataclasses.replace(backed, engine="scipy 1.19.0") != backed
+    assert dataclasses.asdict(backed)["engine"] == "scipy 1.18.1"
+    assert "engine='scipy 1.18.1'" in repr(backed)
+
+
 def test_frozen_map() -> None:
     m = FrozenMap({"b": 1, "a": (2, 3)})
     assert m == {"a": (2, 3), "b": 1} == FrozenMap([("a", (2, 3)), ("b", 1)])

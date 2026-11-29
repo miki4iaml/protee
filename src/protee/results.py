@@ -7,7 +7,8 @@ Every method of a problem returns the same result type, built on
 :class:`ResultCore`: a :class:`Status`, the certificate the status calls
 for, the :class:`Guarantee` of the method, a bound and its gap when one is
 known, deterministic work counters, the name of the method, its
-parameters, the version of protee and a fingerprint of the inputs.
+parameters, the version of protee (and of the external engine of a
+method backed by one) and a fingerprint of the inputs.
 
 - :class:`Status`: optimal, feasible, infeasible, unbounded, or a work
   limit reached;
@@ -293,6 +294,12 @@ class ResultCore:
         of work the method did not do is zero.
     version : str
         Version of protee that produced the result.
+    engine : str, optional
+        The external engine of a method backed by one, and its version
+        (``"scipy 1.18.1"``); ``None`` for a method in pure Python. Such a
+        method is deterministic for a given version of its engine; its
+        status, value and certificates do not depend on it. Not part of
+        :attr:`inputs`.
     bound : int or float, optional
         A bound on the optimal value, when the method computes one.
     gap : int or float, optional
@@ -315,6 +322,7 @@ class ResultCore:
     parameters: Mapping[str, object] = field(default_factory=dict)
     counters: Mapping[str, int] = field(default_factory=dict)
     version: str = __version__
+    engine: str | None = None
     bound: Number | None = None
     gap: Number | None = None
     certificate: Certificate | None = None
@@ -348,7 +356,9 @@ class ResultCore:
         it covers are those the docstring of each result type lists.
 
         The same call on the same inputs gives the same result, counters
-        included. Two results with the same fingerprint and the same
+        included; for a method backed by an external engine, with the same
+        version of the engine (:attr:`engine`, which the fingerprint
+        leaves out). Two results with the same fingerprint and the same
         version answer the same question on the same inputs: the same
         status and, for an exact method, the same optimal value. Their
         solution and counters may still differ after a warm start of a
