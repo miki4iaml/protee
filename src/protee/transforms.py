@@ -385,6 +385,9 @@ def contract_paths(
 
     Nodes with a non-zero supply stay branch vertices. In series mode, the
     flow is the same on every arc of a path, so the contraction is exact.
+    The paths are those of :func:`protee.structure.degree2_paths`: a dead
+    end ``u -> v -> u`` on a branch vertex ``u`` becomes a loop on ``u``,
+    and contracting again changes nothing.
     The potentials of interior nodes are not restored: the rule to expand
     them is still open (any value between the bounds of the path's reduced
     costs is valid).

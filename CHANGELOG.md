@@ -23,6 +23,12 @@ and this project adheres to
   number of arcs. `flow_ranges` and `unattainable_bounds` build no result for each of their
   solves, and the registry states that `flow_ranges` makes Θ(m) solves, for small and
   medium problems.
+- `protee.structure`: the docstrings of `interior_nodes`, `degree2_paths` and
+  `contract_paths` state the rule of the contraction, which is unchanged. In `"two_way"`
+  mode, a node where a one-way and a two-way link meet is a branch vertex (the former
+  wording also fitted such a node); in `"series"` mode, a dead end becomes a loop; loops
+  are kept. The paths are maximal for the interior nodes of the graph given: in
+  `"two_way"` mode, contracting the result again may contract more.
 
 ### Fixed
 
