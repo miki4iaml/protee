@@ -160,6 +160,18 @@ def interior_nodes(
 ) -> frozenset[int]:
     """Nodes that a degree-2 path goes through.
 
+    A node is interior when it is not protected, carries no loop, and
+    meets the rule of the mode; every other node is a branch vertex.
+
+    - ``"series"``: one arc in and one arc out. A dead end reached and left
+      through the same neighbor, ``u -> v -> u``, is interior.
+    - ``"two_way"``: exactly two neighbors ``x`` and ``y``, at most one arc
+      in each direction between the node and each neighbor, and every arc
+      in continued: an arc from ``x`` if and only if an arc to ``y``, an
+      arc from ``y`` if and only if an arc to ``x``. A one-way or a two-way
+      road goes through; a dead end (one neighbor), and a node where a
+      one-way and a two-way link meet, are branch vertices.
+
     Parameters
     ----------
     graph : Digraph
@@ -167,10 +179,9 @@ def interior_nodes(
         Nodes that must stay branch vertices (terminals, nodes of a turn
         ban, changes of attributes…).
     mode : {"series", "two_way"}, optional
-        ``"series"``: one arc in, one arc out; flows are equal on both, so
-        contraction is exact for flows. ``"two_way"``: two neighbors, with
-        one arc or a pair of opposite arcs towards each; a U-turn at the
-        node is lost, so contraction is exact for shortest paths with
+        ``"series"``: flows are equal on the arc in and the arc out, so
+        contraction is exact for flows. ``"two_way"``: a U-turn at the node
+        is lost, so contraction is exact for shortest paths with
         non-negative costs, not for flows.
 
     Returns
@@ -191,8 +202,19 @@ def degree2_paths(
     """Partition of the arcs into maximal paths through interior nodes.
 
     Every arc belongs to exactly one path; an arc between two branch
-    vertices is a path of one arc. A cycle made only of interior nodes is
-    cut at its smallest node, which becomes a branch vertex.
+    vertices is a path of one arc, and a loop is kept as such. A cycle made
+    only of interior nodes is cut at its smallest node, which becomes a
+    branch vertex: the cycle becomes a loop on it. In ``"series"`` mode, a
+    dead end ``u -> v -> u`` on a branch vertex ``u`` becomes a loop on
+    ``u``.
+
+    The paths are maximal for the interior nodes of the graph given: none
+    can be extended. In ``"series"`` mode, the contracted graph, with the
+    same protected nodes, has no interior node left. In ``"two_way"`` mode,
+    contracting it again may contract more: two one-way paths of opposite
+    directions between the same two branch vertices (a dual carriageway)
+    become a pair of opposite arcs, and these vertices may then have two
+    neighbors, and be interior.
 
     Parameters
     ----------
@@ -286,6 +308,10 @@ def contract_paths(
     | None = None,
 ) -> PathContraction:
     """Contract every degree-2 path into one arc.
+
+    The paths are those of :func:`degree2_paths`, maximal for the interior
+    nodes of ``graph``; the kept nodes are its branch vertices. In
+    ``"two_way"`` mode, contracting the result again may contract more.
 
     Parameters
     ----------
