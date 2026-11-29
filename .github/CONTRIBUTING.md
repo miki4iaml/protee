@@ -237,7 +237,9 @@ these steps in order.
   --with "protee[viz,units]==x.y.z" python -c "import protee.viz, pint"`,
   then the same with `3.14`. `--refresh-package protee` makes uv read the
   index again: just after a publication, its cache may still hold the
-  former index, without the new version (found for 0.3.0).
+  former index, without the new version (found for 0.3.0). PyPI itself
+  may need a minute more: if the new version is still not found, wait,
+  then run the command again (found for 0.4.0).
 - Conclude from PyPI, not from the state GitHub shows: a job may still
   show as pending when PyPI has the files.
 
