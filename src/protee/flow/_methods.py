@@ -13,10 +13,11 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from types import MappingProxyType
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from protee.flow._augmenting import cycle_canceling, successive_shortest_paths
 from protee.flow._feasibility import Feasibility, check_feasibility
+from protee.flow._maxflow import MaxFlowMethod, supported
 from protee.flow._normal import (
     Normal,
     UnboundedCheck,
@@ -31,6 +32,9 @@ from protee.flow._result import Certificate, FlowResult, Status
 from protee.flow._simplex import NetworkSimplex, PivotRule
 from protee.results import MethodInfo
 
+if TYPE_CHECKING:
+    from protee._csgraph import Residual
+
 type Number = int | float
 
 #: The counters of each method, reported by every result of the method:
@@ -40,6 +44,24 @@ _COUNTERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "network_simplex": ("pivots", "degenerate_pivots", "bound_flips"),
         "cycle_canceling": ("cycles_canceled", "bellman_ford_runs"),
         "successive_shortest_paths": ("augmentations", "dijkstra_runs"),
+        "successive_shortest_paths_csgraph": ("augmentations", "csgraph_calls"),
+    }
+)
+
+#: The maximum flow that supports each method: it finds the violated cut
+#: of an infeasible problem (:meth:`Prepared.feasibility`) and counts the
+#: disjoint paths (:func:`~protee.flow.disjoint_paths`). It follows the
+#: family of the method: ``dinic_csgraph`` for a method backed by SciPy,
+#: with ``dinic`` as its declared fallback beyond its domain
+#: (:func:`~protee.flow._maxflow.supported`); ``dinic`` for a method in
+#: pure Python. The methods supported by ``dinic_csgraph`` are those whose
+#: results record SciPy as their engine (:func:`engine`).
+SUPPORT: Mapping[str, MaxFlowMethod] = MappingProxyType(
+    {
+        "network_simplex": "dinic",
+        "cycle_canceling": "dinic",
+        "successive_shortest_paths": "dinic",
+        "successive_shortest_paths_csgraph": "dinic_csgraph",
     }
 )
 
@@ -56,6 +78,17 @@ def _zero_counters(method: str) -> dict[str, int]:
     return dict.fromkeys(_COUNTERS[method], 0)
 
 
+def engine(method: str) -> str | None:
+    """The external engine of the minimum cost flow ``method`` and its
+    version: SciPy for a method backed by it, one that ``dinic_csgraph``
+    supports (:data:`SUPPORT`); ``None`` for a method in pure Python."""
+    if SUPPORT[method] != "dinic_csgraph":
+        return None
+    from protee._csgraph import ENGINE
+
+    return ENGINE
+
+
 def _unsolved(
     method: str, certificate: Certificate, sources: tuple[object, ...]
 ) -> FlowResult:
@@ -68,6 +101,7 @@ def _unsolved(
         guarantee=info.guarantee,
         parameters=_DEFAULTS.get(method, {}),
         counters=_zero_counters(method),
+        engine=engine(method),
         certificate=certificate,
         _sources=sources,
     )
@@ -121,12 +155,18 @@ class Prepared(ABC):
         """Feasibility of the prepared structure, computed once: it does not
         depend on the costs.
 
-        It runs :func:`~protee.flow.check_feasibility` with
-        ``method="dinic"``, the support computation of the minimum cost
-        flow methods.
+        It runs :func:`~protee.flow.check_feasibility` with the maximum flow
+        that supports the method, which follows its family: ``"dinic"`` for
+        a method in pure Python; ``"dinic_csgraph"`` for a method backed by
+        SciPy, or ``"dinic"`` when the bounds or the supplies are outside
+        its domain. The result names the method that ran.
         """
         if self._feasibility is None:
-            self._feasibility = check_feasibility(self.problem, method="dinic")
+            problem = self.problem
+            self._feasibility = supported(
+                lambda method: check_feasibility(problem, method=method),
+                SUPPORT[self.method.name],
+            )
         return self._feasibility
 
     def solve(
@@ -213,6 +253,7 @@ class Prepared(ABC):
             guarantee=self.method.guarantee,
             parameters=self.parameters,
             counters=counters,
+            engine=engine(self.method.name),
             certificate=certificate,
             objective=None if flow is None else problem.objective(flow),
             flow=flow,
@@ -268,10 +309,49 @@ class _PreparedSuccessiveShortestPaths(_PreparedCycleCanceling):
         )
 
 
+class _PreparedSuccessiveShortestPathsCsgraph(Prepared):
+    """Successive shortest paths whose Dijkstra runs are SciPy's
+    (:func:`protee._csgraph.successive_shortest_paths`). The residual
+    network, in arrays, is built at the first run and kept for the next
+    ones; its domain is checked then, that of the costs at every run."""
+
+    def __init__(self, problem: FlowProblem, method: MethodInfo) -> None:
+        super().__init__(problem, method)
+        self._residual: Residual | None = None
+
+    def _run(
+        self, problem: FlowProblem, counters: dict[str, int]
+    ) -> tuple[list[int], list[Number]] | None:
+        from protee import _csgraph
+        from protee._arrays import array_view
+
+        normal = self._normal
+        if self._residual is None:
+            big = normal.big if any(normal.uncapacitated) else None
+            refusal = _csgraph.residual_refusal(
+                normal.m, normal.cap, normal.supply, big
+            )
+            if refusal is not None:
+                raise _csgraph.CsgraphDomainError(refusal)
+            view = array_view(problem.graph)
+            self._residual = _csgraph.residual_network(
+                normal.n, view.tails, view.heads, normal.cap, normal.supply
+            )
+        cost = signed_costs(problem)
+        refusal = _csgraph.costs_refusal(cost)
+        if refusal is not None:
+            raise _csgraph.CsgraphDomainError(refusal)
+        tolerance = tolerance_for(cost) * (normal.n + 2)
+        return _csgraph.successive_shortest_paths(
+            self._residual, cost, tolerance, counters
+        )
+
+
 _FACTORIES: dict[str, Callable[..., Prepared]] = {
     "network_simplex": _PreparedSimplex,
     "cycle_canceling": _PreparedCycleCanceling,
     "successive_shortest_paths": _PreparedSuccessiveShortestPaths,
+    "successive_shortest_paths_csgraph": _PreparedSuccessiveShortestPathsCsgraph,
 }
 
 
@@ -299,6 +379,8 @@ def prepare(problem: FlowProblem, *, method: str, **options: object) -> Prepared
         ``16 (n + 1) (m + n)`` times the largest absolute cost is beyond
         the float range: a float sum of the method could overflow, and
         hide an improving cycle (int costs are exact, whatever their size).
+        The domain of ``successive_shortest_paths_csgraph`` is checked at
+        its first solve (see :func:`solve`).
     TypeError
         If an option does not belong to the method.
     """
@@ -320,8 +402,10 @@ def solve(problem: FlowProblem, *, method: str, **options: object) -> FlowResult
     ----------
     problem : FlowProblem
     method : str
-        ``"network_simplex"``, ``"cycle_canceling"`` or
-        ``"successive_shortest_paths"`` (see ``methods("min_cost_flow")``).
+        ``"network_simplex"``, ``"cycle_canceling"``,
+        ``"successive_shortest_paths"`` or
+        ``"successive_shortest_paths_csgraph"`` (see
+        ``methods("min_cost_flow")``, and Notes).
     **options
         Options of the method (see :func:`prepare`).
 
@@ -336,7 +420,46 @@ def solve(problem: FlowProblem, *, method: str, **options: object) -> FlowResult
     ------
     ValueError
         As :func:`prepare`; or if, with float costs, the optimal objective
-        is beyond the float range.
+        is beyond the float range. For
+        ``successive_shortest_paths_csgraph``, numbers outside its domain,
+        which ``successive_shortest_paths`` computes exactly, raise a
+        subclass of ``ValueError`` (``CsgraphDomainError``) whose message
+        names the sum beyond it.
+
+    Notes
+    -----
+    **successive_shortest_paths_csgraph.** The successive shortest paths,
+    each Dijkstra run on the reduced costs by SciPy
+    (``scipy.sparse.csgraph.dijkstra``, compiled): the arcs of negative
+    cost start saturated; while a node has supply left to send, SciPy's
+    Dijkstra runs from every such node on the residual network; the
+    target is the node of demand left of least distance, then of least
+    index; the path is that of the canonical shortest path tree of the
+    distances (tight edges, breadth first, smallest edge index, as for
+    :func:`~protee.paths.dijkstra_csgraph`), edge ``2a`` going along arc
+    ``a``, ``2a + 1`` against it. The flow and the potentials are checked
+    against each other at the end (complementary slackness, exactly on
+    ints): a ``RuntimeError`` would report an inconsistent answer of
+    SciPy, never a wrong result.
+
+    *Domain.* Int costs whose absolute sum ``S`` keeps ``3 S`` below
+    ``2**53``: the potentials stay within ``S`` and the reduced costs
+    within ``3 S``, so that every sum SciPy computes is exact; or float
+    costs, an int among them read as the nearest float. The capacities
+    and the absolute supplies of the standard form (lower bounds removed,
+    an arc without upper bound at the capacity ``big`` that no optimal
+    flow reaches) sum below ``2**62``; fewer than ``2**30`` arcs. The
+    domain of the costs is checked at each run, that of the structure at
+    the first one; an unbounded problem is found before, exactly. The
+    cut of an infeasible problem is that of ``dinic_csgraph``, or of
+    ``dinic`` beyond its domain (:meth:`Prepared.feasibility`).
+
+    *Determinism.* SciPy's distances are unique, and the tree, the target
+    and the flow pushed depend on them only: every field of the result but
+    ``engine`` is the same whatever the version of SciPy. The flow may
+    differ from that of ``successive_shortest_paths`` when several optima
+    exist (the two break ties between targets and paths differently), never
+    the optimal value.
 
     Examples
     --------

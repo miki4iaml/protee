@@ -38,6 +38,15 @@ _DISJOINT = _exact(
     "k disjoint paths of minimum total cost, or a cut of capacity below k (Menger)"
 )
 _AMO = "Ahuja, Magnanti, Orlin, Network Flows (1993)"
+_SCIPY = "(Virtanen et al., Nature Methods 17, 2020)"
+_SSP = (
+    "Edmonds, Karp (1972); Tomizawa (1971); Ahuja, Magnanti, Orlin (1993), section 9.7"
+)
+_SSP_CSGRAPH_DOMAIN = (
+    "exact on int costs whose absolute sum, times 3, is below 2**53, or on "
+    "floats; capacities and absolute supplies of the standard form summing "
+    "below 2**62; larger ones refused"
+)
 
 MIN_COST_FLOW: Mapping[str, MethodInfo] = _by_name(
     MethodInfo(
@@ -67,11 +76,30 @@ MIN_COST_FLOW: Mapping[str, MethodInfo] = _by_name(
             "O(U (n + m) log n), U the total supply after saturation: at "
             "most U + 1 Dijkstra runs with a binary heap"
         ),
-        reference="Edmonds, Karp (1972); Tomizawa (1971); Ahuja, Magnanti, Orlin (1993), section 9.7",
+        reference=_SSP,
+    ),
+    MethodInfo(
+        name="successive_shortest_paths_csgraph",
+        problem="min_cost_flow",
+        summary=(
+            "Successive shortest paths, each Dijkstra run on the reduced costs "
+            "by SciPy (scipy.sparse.csgraph.dijkstra, compiled); protee augments "
+            "along the canonical shortest path tree of the distances (tight "
+            "edges, breadth first, smallest edge index), and checks the flow "
+            "against the potentials at the end. Infeasibility cut by "
+            "dinic_csgraph, or dinic beyond its domain."
+        ),
+        guarantee=_exact(f"optimal flow and optimal potentials: {_SSP_CSGRAPH_DOMAIN}"),
+        complexity=(
+            "O(U (n + m) log n), U the total supply after saturation: at "
+            "most U + 1 Dijkstra runs by SciPy, each with O(n + m) array "
+            "operations around it"
+        ),
+        reference=f"{_SSP}; SciPy, scipy.sparse.csgraph.dijkstra {_SCIPY}",
     ),
 )
 
-_SCIPY_FLOW = "SciPy, scipy.sparse.csgraph.maximum_flow (Virtanen et al., Nature Methods 17, 2020)"
+_SCIPY_FLOW = f"SciPy, scipy.sparse.csgraph.maximum_flow {_SCIPY}"
 
 MAX_FLOW: Mapping[str, MethodInfo] = _by_name(
     MethodInfo(
@@ -163,17 +191,23 @@ FEASIBILITY: Mapping[str, MethodInfo] = _by_name(
 )
 
 _SUURBALLE = "Suurballe (1974); Suurballe, Tarjan (1984); Menger (1927)"
-_DISJOINT_SUMMARY = (
-    "Minimum cost flow of value k with unit capacities, nodes split for "
-    "node-disjoint paths (Suurballe's problem), solved by {}; "
-    "Dinic's maximum flow counts the disjoint paths (Menger)."
-)
+
+
+def _disjoint_summary(solver: str, counter: str = "Dinic's maximum flow") -> str:
+    """The summary of a method of the disjoint paths: the minimum cost flow
+    ``solver``, and the maximum flow ``counter`` that counts the paths."""
+    return (
+        "Minimum cost flow of value k with unit capacities, nodes split for "
+        f"node-disjoint paths (Suurballe's problem), solved by {solver}; "
+        f"{counter} counts the disjoint paths (Menger)."
+    )
+
 
 DISJOINT_PATHS: Mapping[str, MethodInfo] = _by_name(
     MethodInfo(
         name="network_simplex",
         problem="disjoint_paths",
-        summary=_DISJOINT_SUMMARY.format("the network simplex"),
+        summary=_disjoint_summary("the network simplex"),
         guarantee=_DISJOINT,
         complexity=(
             "that of network_simplex on n nodes and m arcs "
@@ -185,7 +219,7 @@ DISJOINT_PATHS: Mapping[str, MethodInfo] = _by_name(
     MethodInfo(
         name="cycle_canceling",
         problem="disjoint_paths",
-        summary=_DISJOINT_SUMMARY.format("cycle canceling"),
+        summary=_disjoint_summary("cycle canceling"),
         guarantee=_DISJOINT,
         complexity="O(n m^2 C) with unit capacities, plus O(n^2 m)",
         reference=_SUURBALLE,
@@ -194,13 +228,32 @@ DISJOINT_PATHS: Mapping[str, MethodInfo] = _by_name(
     MethodInfo(
         name="successive_shortest_paths",
         problem="disjoint_paths",
-        summary=_DISJOINT_SUMMARY.format("successive shortest paths"),
+        summary=_disjoint_summary("successive shortest paths"),
         guarantee=_DISJOINT,
         complexity=(
             "O(k (n + m) log n): k augmentations of one unit, each a Dijkstra "
             "run with a binary heap, plus O(n^2 m)"
         ),
         reference=_SUURBALLE,
+        options=("disjoint",),
+    ),
+    MethodInfo(
+        name="successive_shortest_paths_csgraph",
+        problem="disjoint_paths",
+        summary=_disjoint_summary(
+            "successive shortest paths whose Dijkstra runs are SciPy's",
+            "SciPy's Dinic (dinic_csgraph)",
+        ),
+        guarantee=_exact(
+            "k disjoint paths of minimum total cost, or a cut of capacity below "
+            "k (Menger): exact on int costs whose sum, times 3, is below 2**53, "
+            "or on floats; larger ints refused"
+        ),
+        complexity=(
+            "O(k (n + m) log n): k augmentations of one unit, each a Dijkstra "
+            "run by SciPy, plus O(n^2 m) for the count by SciPy's Dinic"
+        ),
+        reference=f"{_SUURBALLE}; {_SSP}; SciPy, scipy.sparse.csgraph {_SCIPY}",
         options=("disjoint",),
     ),
 )

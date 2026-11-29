@@ -15,6 +15,11 @@ process, and the machine. ``--small`` measures the reduced graph of the
 CI (50,000 arcs) instead of the reference one (577,019 arcs). The maximum
 flows have unit capacities; ``--varied`` adds capacities drawn from 1 to
 999, for which ``dinic`` in pure Python takes over a minute a pass.
+
+3 disjoint paths of minimum length (by arcs, by nodes) are measured each
+in a process of their own, which generates the graph and runs one
+method: its peak memory is that of the method on the graph, the graph
+included (the checkpoint of the lot: 5 s and 500 MB).
 """
 
 from __future__ import annotations
@@ -22,12 +27,15 @@ from __future__ import annotations
 import argparse
 import copy
 import gc
+import json
 import platform
 import statistics
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
 from functools import partial
+from pathlib import Path
 
 import numpy as np
 import scipy
@@ -39,8 +47,17 @@ from scipy.sparse.csgraph import maximum_flow
 import protee
 from protee import _csgraph
 from protee._arrays import array_view
-from protee.flow import max_flow
+from protee.flow import disjoint_paths, max_flow
 from protee.paths import dijkstra, dijkstra_csgraph
+
+#: The sizes of the graphs, by the option that selects them.
+SIZES = {
+    "small": {"nodes": 35_000, "arcs": 50_000, "side": 120},
+    "reference": {"nodes": 404_188, "arcs": 577_019, "side": 380},
+}
+
+#: The methods of the disjoint paths, in pure Python and backed by SciPy.
+DISJOINT = ("successive_shortest_paths", "successive_shortest_paths_csgraph")
 
 type Number = int | float
 
@@ -111,18 +128,61 @@ def seconds(x: float) -> str:
     return f"{x:.3f} s"
 
 
+def three_paths(size: str, method: str, disjoint: str, passes: int) -> None:
+    """In a process of its own: 3 disjoint paths on the graph of ``size``,
+    by ``method``; prints, as JSON, the median time, the peak memory of
+    the process and the answer."""
+    case = road_like(**SIZES[size], seed=SEED)
+    elapsed, found = median_time(
+        partial(
+            disjoint_paths,
+            case.graph,
+            case.length_dm,
+            case.source,
+            case.target,
+            3,
+            disjoint=disjoint,  # type: ignore[arg-type]
+            method=method,
+        ),
+        passes,
+    )
+    answer = {
+        "seconds": elapsed,
+        "peak": peak_memory(),
+        "status": found.status.value,
+        "cost": found.cost,
+    }
+    print(json.dumps(answer))
+
+
+def measure_paths(
+    size: str, method: str, disjoint: str, passes: int
+) -> dict[str, object]:
+    """:func:`three_paths` in a new process."""
+    command = [sys.executable, str(Path(__file__).resolve()), "--paths"]
+    command += [size, method, disjoint, "--passes", str(passes)]
+    # This script, by the interpreter that runs it: no shell.
+    done = subprocess.run(command, capture_output=True, check=True, encoding="utf-8")
+    found: dict[str, object] = json.loads(done.stdout.splitlines()[-1])
+    return found
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--passes", type=int, default=3)
     parser.add_argument("--small", action="store_true")
     parser.add_argument("--varied", action="store_true")
-    args = parser.parse_args(argv)
-    size = (
-        {"nodes": 35_000, "arcs": 50_000, "side": 120}
-        if args.small
-        else {"nodes": 404_188, "arcs": 577_019, "side": 380}
+    parser.add_argument(
+        "--paths", nargs=3, metavar=("SIZE", "METHOD", "DISJOINT"), help="internal"
     )
+    args = parser.parse_args(argv)
     passes = args.passes
+    if args.paths:
+        which, method, disjoint = args.paths
+        three_paths(which, method, disjoint, passes)
+        return
+    which = "small" if args.small else "reference"
+    size = SIZES[which]
 
     generated, case = median_time(lambda: road_like(**size, seed=SEED), 1)
     g = case.graph
@@ -187,6 +247,22 @@ def main(argv: Sequence[str] | None = None) -> None:
             f"| {seconds(alone)} | {seconds(backed)} | {pure / backed:.1f} |"
         )
 
+    paths = []
+    for disjoint in ("arcs", "nodes"):
+        measured = {m: measure_paths(which, m, disjoint, passes) for m in DISJOINT}
+        pure_paths, backed_paths = (measured[m] for m in DISJOINT)
+        assert (backed_paths["status"], backed_paths["cost"]) == (
+            pure_paths["status"],
+            pure_paths["cost"],
+        )
+        timed = [float(str(measured[m]["seconds"])) for m in DISJOINT]
+        peaks = [int(str(measured[m]["peak"])) / 2**20 for m in DISJOINT]
+        paths.append(
+            f"| 3 disjoint paths, by {disjoint} (length {pure_paths['cost']:,} dm) "
+            f"| {seconds(timed[0])}, {peaks[0]:.0f} MiB "
+            f"| {seconds(timed[1])}, {peaks[1]:.0f} MiB | {timed[0] / timed[1]:.1f} |"
+        )
+
     print(
         f"Graph: {g.n:,} nodes, {g.m:,} arcs (road_like, seed {SEED}), "
         f"generated in {seconds(generated)}."
@@ -212,7 +288,20 @@ def main(argv: Sequence[str] | None = None) -> None:
     for row in flows:
         print(row)
     print()
-    print(f"Median of {passes} passes; the array view built before.")
+    print(
+        "| Computation | successive_shortest_paths (pure Python) "
+        "| successive_shortest_paths_csgraph | Pure Python / csgraph |"
+    )
+    print("|---|---|---|---|")
+    for row in paths:
+        print(row)
+    print()
+    print(
+        f"Median of {passes} passes; the array view built before. The disjoint "
+        "paths: each method in a process of its own, with the peak memory of "
+        "that process (the graph included), the network and the count of the "
+        "paths by maximum flow included in the time."
+    )
     print(f"Peak memory of the process: {peak_memory() / 2**20:.0f} MiB.")
     print(
         f"Machine: {platform.processor() or platform.machine()}, "

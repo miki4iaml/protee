@@ -18,9 +18,10 @@ the inputs.
   Hoffman), by ``dinic``, ``dinic_csgraph`` or ``edmonds_karp``
   (:class:`Feasibility`);
 - :func:`solve`, :func:`prepare`: ``network_simplex``,
-  ``cycle_canceling``, ``successive_shortest_paths``, without default
-  (:class:`FlowResult`); a prepared problem is solved again for new costs,
-  with a warm start for the network simplex;
+  ``cycle_canceling``, ``successive_shortest_paths``, and
+  ``successive_shortest_paths_csgraph``, whose Dijkstra runs are SciPy's,
+  without default (:class:`FlowResult`); a prepared problem is solved
+  again for new costs, with a warm start for the network simplex;
 - :func:`disjoint_paths`: ``k`` node- or arc-disjoint paths of minimum
   total cost, by a minimum cost flow method (:class:`DisjointPaths`);
 - :func:`assignment`, :func:`prepare_assignment`: each row of a cost

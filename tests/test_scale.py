@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 """The methods that call SciPy against those in pure Python, on road-like
-graphs (``roadlike.py``): shortest paths, and maximum flows of unit
-capacities.
+graphs (``roadlike.py``): shortest paths, maximum flows of unit
+capacities, and 3 disjoint paths of minimum length, by arcs and by nodes.
 
 Unmarked, in the CI: a reduced graph of 50,000 arcs and 35,000 nodes.
 Marked ``scale``, run locally with ``uv run pytest -m scale``: the
@@ -14,6 +14,7 @@ stream of NumPy's generator. ``measure_scale.py`` times them.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Sequence
 
@@ -21,7 +22,7 @@ import pytest
 from roadlike import SEED, RoadLike, road_like
 
 from protee import flow
-from protee.flow import MaxFlowResult, max_flow
+from protee.flow import DisjointPaths, MaxFlowResult, disjoint_paths, max_flow
 from protee.graph import Digraph
 from protee.paths import ShortestPaths, dijkstra, dijkstra_csgraph
 from protee.structure import strong_components
@@ -35,6 +36,30 @@ REFERENCE = {"nodes": 404_188, "arcs": 577_019, "side": 380}
 @pytest.fixture(scope="module")
 def reduced() -> RoadLike:
     return road_like(**REDUCED, seed=SEED)
+
+
+def three_paths(case: RoadLike, disjoint: str, method: str) -> DisjointPaths:
+    """3 disjoint paths of minimum length, in decimetres, from the source
+    to the target of ``case``."""
+    return disjoint_paths(
+        case.graph,
+        case.length_dm,
+        case.source,
+        case.target,
+        3,
+        disjoint=disjoint,  # type: ignore[arg-type]
+        method=method,
+    )
+
+
+@pytest.fixture(scope="module")
+def reduced_paths(reduced: RoadLike) -> dict[str, DisjointPaths]:
+    """3 disjoint paths on the reduced graph, by the pure-Python
+    successive shortest paths, by arcs and by nodes."""
+    return {
+        mode: three_paths(reduced, mode, "successive_shortest_paths")
+        for mode in ("arcs", "nodes")
+    }
 
 
 def check_tree(graph: Digraph, weight: Sequence[Number], result: ShortestPaths) -> None:
@@ -106,7 +131,7 @@ def check_against_dinic(graph: Digraph, source: int, target: int) -> None:
 
 
 def test_the_generator_gives_exact_sizes_and_three_disjoint_paths(
-    reduced: RoadLike,
+    reduced: RoadLike, reduced_paths: dict[str, DisjointPaths]
 ) -> None:
     g = reduced.graph
     assert (g.n, g.m) == (REDUCED["nodes"], REDUCED["arcs"])
@@ -116,16 +141,7 @@ def test_the_generator_gives_exact_sizes_and_three_disjoint_paths(
     side = REDUCED["side"]
     assert reduced.source == (side // 4) * side + side // 4
     assert reduced.target == (3 * side // 4) * side + 3 * side // 4
-    for mode in ("arcs", "nodes"):
-        found = flow.disjoint_paths(
-            g,
-            reduced.length_dm,
-            reduced.source,
-            reduced.target,
-            3,
-            disjoint=mode,
-            method="successive_shortest_paths",
-        )
+    for found in reduced_paths.values():
         assert found.status is flow.Status.OPTIMAL
 
 
@@ -170,6 +186,38 @@ def test_dinic_csgraph_equals_dinic_on_the_reduced_graph(reduced: RoadLike) -> N
     check_against_dinic(reduced.graph, reduced.source, reduced.target)
 
 
+def check_paths(case: RoadLike, found: DisjointPaths, expected: DisjointPaths) -> None:
+    """``found`` has the status, the optimal length and the count of
+    ``expected``; its paths join the source to the target, disjoint, and
+    sum to its length."""
+    g = case.graph
+    assert (found.status, found.cost, found.max_paths) == (
+        expected.status,
+        expected.cost,
+        expected.max_paths,
+    )
+    assert found.status is flow.Status.OPTIMAL
+    assert len(found.paths) == 3
+    used = [a for path in found.paths for a in path]
+    assert len(used) == len(set(used))
+    if found.parameters["disjoint"] == "nodes":
+        inner = [g.heads[a] for path in found.paths for a in path[:-1]]
+        assert len(inner) == len(set(inner))
+    for path in found.paths:
+        assert g.tails[path[0]] == case.source
+        assert g.heads[path[-1]] == case.target
+        assert all(g.heads[a] == g.tails[b] for a, b in itertools.pairwise(path))
+    assert found.cost == sum(case.length_dm[a] for a in used)
+
+
+@pytest.mark.parametrize("mode", ["arcs", "nodes"])
+def test_successive_shortest_paths_csgraph_on_the_reduced_graph(
+    reduced: RoadLike, reduced_paths: dict[str, DisjointPaths], mode: str
+) -> None:
+    found = three_paths(reduced, mode, "successive_shortest_paths_csgraph")
+    check_paths(reduced, found, reduced_paths[mode])
+
+
 # --- the reference graph, locally ------------------------------------------------
 
 
@@ -187,3 +235,12 @@ def test_dijkstra_csgraph_equals_dijkstra_at_scale() -> None:
 def test_dinic_csgraph_equals_dinic_at_scale() -> None:
     reference = road_like(**REFERENCE, seed=SEED)
     check_against_dinic(reference.graph, reference.source, reference.target)
+
+
+@pytest.mark.scale
+@pytest.mark.parametrize("mode", ["arcs", "nodes"])
+def test_successive_shortest_paths_csgraph_at_scale(mode: str) -> None:
+    reference = road_like(**REFERENCE, seed=SEED)
+    found = three_paths(reference, mode, "successive_shortest_paths_csgraph")
+    expected = three_paths(reference, mode, "successive_shortest_paths")
+    check_paths(reference, found, expected)

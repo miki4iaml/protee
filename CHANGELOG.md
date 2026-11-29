@@ -49,6 +49,26 @@ and this project adheres to
   feasibility check, the same rule applies once the lower bounds are removed, to each
   supply and demand as well. Its counters (`csgraph_calls`, `node_pairs`, `reached_nodes`)
   count protee's work around SciPy.
+- `successive_shortest_paths_csgraph`, a minimum cost flow method (`solve`, `prepare`,
+  `disjoint_paths`, and the diagnostics that take a flow method), named beside the
+  pure-Python `successive_shortest_paths`: the same algorithm, each Dijkstra run on the
+  reduced costs by SciPy (`scipy.sparse.csgraph.dijkstra`). Each augmenting path is that of
+  the canonical shortest path tree of the distances (as for `dijkstra_csgraph`), to the target
+  of least distance, then of least index: the flow and the potentials are the same whatever
+  the version of SciPy, and are checked against each other at the end (complementary
+  slackness, exactly on ints); an inconsistent answer of SciPy raises a `RuntimeError`, never
+  a wrong result. Its domain, stated in the registry: int costs whose absolute sum, times 3,
+  is below 2**53 (exact), or floats; capacities and absolute supplies of the standard form
+  summing below 2**62; beyond, a `ValueError` points to `successive_shortest_paths`. An
+  unbounded problem is found before, exactly, as for every method. Counters
+  `augmentations` and `csgraph_calls`.
+- The maximum flow that supports a minimum cost flow method follows its family: for a method
+  backed by SciPy, `dinic_csgraph` finds the cut of an infeasible problem
+  (`Prepared.feasibility`) and counts the disjoint paths (`disjoint_paths`, counters
+  `max_flow_csgraph_calls`, `max_flow_node_pairs`, `max_flow_reached_nodes`), with `dinic`
+  beyond its domain; `dinic` for the methods in pure Python, as before. The results of such
+  a method, of `disjoint_paths` and of the diagnostics that run it record SciPy as their
+  `engine`.
 - `ResultCore.engine`: the external engine of a method backed by one, with its version
   (`"scipy 1.18.1"`); `None` for the methods in pure Python. Such a method is deterministic
   for a given version of its engine; the engine is part of the result, not of the

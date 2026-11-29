@@ -10,7 +10,9 @@ choice between ties may change with its version. The kernels check the
 domain of their method, call SciPy, and rebuild from its answer what
 protee returns, independently of SciPy's choices: the canonical shortest
 path tree of :func:`shortest_paths`; the flow of each arc and the minimum
-cut of :func:`max_flow_arrays`, checked against the value of the flow.
+cut of :func:`max_flow_arrays`, checked against the value of the flow;
+the augmenting paths of :func:`successive_shortest_paths`, along canonical
+trees of SciPy's distances, and its flow checked against its potentials.
 
 Every compressed sparse row matrix is built from ``(data, indices,
 indptr)``, never from ``(data, (rows, cols))``, which sums the entries of
@@ -67,10 +69,13 @@ class CsgraphDomainError(ValueError):
     SciPy computes in 64-bit floats: the method refuses the numbers it
     would round (a fraction, a decimal, ints whose sums reach ``2**53``),
     and a method in pure Python, exact on them, stays available: of the
-    same algorithm (``dijkstra`` for ``dijkstra_csgraph``), or of another
-    (``network_simplex`` for the assignment by ``jonker_volgenant``). A
-    ``ValueError``, so that a caller may fall back on that method
-    explicitly.
+    same algorithm (``dijkstra`` for ``dijkstra_csgraph``,
+    ``successive_shortest_paths`` for ``successive_shortest_paths_csgraph``),
+    or of another (``network_simplex`` for the assignment by
+    ``jonker_volgenant``). A ``ValueError``, so that a caller may fall back
+    on that method explicitly, as the minimum cost flow methods backed by
+    SciPy do for their support maximum flow (``dinic_csgraph``, then
+    ``dinic``).
     """
 
 
@@ -230,6 +235,65 @@ def _rows(
     return count[view.indptr], view.indices[keep]
 
 
+def _distances(
+    view: ArrayView,
+    w64: NDArray[np.float64],
+    skip: NDArray[np.bool_],
+    roots: NDArray[np.int32],
+) -> NDArray[np.float64]:
+    """SciPy's distances from the ``roots`` (sorted), on the arcs not
+    skipped: one call to SciPy."""
+    n = len(view.indptr) - 1
+    data = w64[view.order]
+    if skip.any():
+        keep = ~skip[view.order]
+        indptr, indices = _rows(view, keep)
+        data = data[keep]
+    else:
+        indptr, indices = view.indptr, view.indices
+    weighted = csr_array((data, indices, indptr), shape=(n, n))
+    return dijkstra(weighted, directed=True, indices=roots, min_only=True)
+
+
+def _canonical(
+    view: ArrayView,
+    w64: NDArray[np.float64],
+    skip: NDArray[np.bool_],
+    roots: NDArray[np.int32],
+    d: NDArray[np.float64],
+) -> tuple[NDArray[np.bool_], NDArray[np.int64]]:
+    """The tight arcs and the predecessors of the canonical shortest path
+    tree of the distances ``d`` from the ``roots``: one call to SciPy (see
+    :func:`shortest_paths`).
+
+    Raises
+    ------
+    RuntimeError
+        If a node at a finite distance has no tight path from a root.
+    """
+    n = len(view.indptr) - 1
+    m = len(view.tails)
+    du = d[view.tails]
+    with np.errstate(over="ignore"):  # an arc skipped may overflow
+        tight = ~skip & np.isfinite(du) & (du + w64 == d[view.heads])
+    indptr, indices = _rows(view, tight[view.order])
+    ones = np.ones(len(indices), dtype=np.float64)
+    hops = csr_array((ones, indices, indptr), shape=(n, n))
+    h = dijkstra(hops, directed=True, indices=roots, min_only=True, unweighted=True)
+    if (v := _first(np.isfinite(d) & ~np.isfinite(h))) is not None:
+        raise RuntimeError(
+            "SciPy's distances do not close on the weights: "
+            f"node {v} has no tight path from a source"
+        )
+    # A tight arc into a root never qualifies: h is 0 there, at least 1 at
+    # its tail.
+    candidates = np.flatnonzero(tight & (h[view.tails] + 1 == h[view.heads]))
+    pred = np.full(n, m, dtype=np.int64)
+    np.minimum.at(pred, view.heads[candidates], candidates)
+    pred[pred == m] = -1
+    return tight, pred
+
+
 def shortest_paths(
     view: ArrayView,
     w: NDArray[Any],
@@ -264,40 +328,14 @@ def shortest_paths(
         If a node at a finite distance has no tight path from a source:
         SciPy's distances do not close on the weights (never expected).
     """
-    n = len(view.indptr) - 1
     m = len(view.tails)
     # Without weights, the sources are at the int 0, as for dijkstra.
     ints = w.dtype.kind != "f" or m == 0
     w64 = w.astype(np.float64)
     roots = np.array(sorted(sources), dtype=np.int32)
-    data = w64[view.order]
-    if skip.any():
-        keep = ~skip[view.order]
-        indptr, indices = _rows(view, keep)
-        data = data[keep]
-    else:
-        indptr, indices = view.indptr, view.indices
-    weighted = csr_array((data, indices, indptr), shape=(n, n))
-    d = dijkstra(weighted, directed=True, indices=roots, min_only=True)
+    d = _distances(view, w64, skip, roots)
     reached = np.isfinite(d)
-    du = d[view.tails]
-    with np.errstate(over="ignore"):  # an excluded arc may overflow
-        tight = ~skip & np.isfinite(du) & (du + w64 == d[view.heads])
-    indptr, indices = _rows(view, tight[view.order])
-    ones = np.ones(len(indices), dtype=np.float64)
-    hops = csr_array((ones, indices, indptr), shape=(n, n))
-    h = dijkstra(hops, directed=True, indices=roots, min_only=True, unweighted=True)
-    if (v := _first(reached & ~np.isfinite(h))) is not None:
-        raise RuntimeError(
-            "SciPy's distances do not close on the weights: "
-            f"node {v} has no tight path from a source"
-        )
-    # A tight arc into a source never qualifies: h is 0 there, at least 1
-    # at its tail.
-    candidates = np.flatnonzero(tight & (h[view.tails] + 1 == h[view.heads]))
-    pred = np.full(n, m, dtype=np.int64)
-    np.minimum.at(pred, view.heads[candidates], candidates)
-    pred[pred == m] = -1
+    tight, pred = _canonical(view, w64, skip, roots, d)
     distance: list[int | float]
     if ints:
         distance = np.where(reached, d, 0).astype(np.int64).tolist()
@@ -692,3 +730,285 @@ def max_flow_arrays(network: FlowNetwork) -> MaxFlow:
     return MaxFlow(
         value, flow.tolist(), frozenset(np.flatnonzero(side).tolist()), counters
     )
+
+
+# --- minimum cost flow -------------------------------------------------------
+
+#: Flows, capacities and supplies below it, and the sums of two of them,
+#: stay within 64-bit ints.
+_INT62 = 2**62
+
+#: SciPy indexes the edges of a residual network in 32-bit ints.
+_EDGES = 2**31
+
+
+class Residual(NamedTuple):
+    """The residual network of a minimum cost flow in standard form (lower
+    bounds 0, finite capacities), in arrays: edge ``2a`` goes along arc
+    ``a``, edge ``2a + 1`` against it. Built once by
+    :func:`residual_network`, solved for many costs by
+    :func:`successive_shortest_paths`.
+
+    Attributes
+    ----------
+    n : int
+    tails, heads : ndarray of int64
+        The arcs.
+    capacity : ndarray of int64
+        One per arc.
+    supply : ndarray of int64
+        One per node.
+    edges : ArrayView
+        The ``2 m`` edges, in the order of the compressed rows: by tail,
+        then by increasing edge index.
+    """
+
+    n: int
+    tails: NDArray[np.int64]
+    heads: NDArray[np.int64]
+    capacity: NDArray[np.int64]
+    supply: NDArray[np.int64]
+    edges: ArrayView
+
+
+def residual_refusal(
+    m: int, capacity: Sequence[int], supply: Sequence[int], big: int | None
+) -> str | None:
+    """Why ``successive_shortest_paths_csgraph`` refuses a minimum cost
+    flow in standard form, or ``None`` when its structure is in the domain.
+
+    The domain: fewer than ``2**30`` arcs (SciPy indexes the ``2 m`` edges
+    of the residual network in 32-bit ints); the capacities and the
+    absolute supplies summing below ``2**62``, so that every flow, every
+    supply left to send and the sum of two of them stay within 64-bit ints.
+
+    Parameters
+    ----------
+    m : int
+        The arcs.
+    capacity, supply : sequence of int
+        Those of the standard form: upper minus lower bounds, ``big`` for an
+        arc without upper bound; the supplies once the lower bounds are
+        removed.
+    big : int or None
+        The capacity of the arcs without upper bound, ``None`` when there
+        is none: named by the refusal.
+    """
+    if 2 * m >= _EDGES:
+        return (
+            f"successive_shortest_paths_csgraph: the residual network of {m} arcs "
+            f"has {2 * m} edges, beyond 2**31 - 1, the 32-bit indices of SciPy; "
+            "use successive_shortest_paths"
+        )
+    total = sum(capacity) + sum(map(abs, supply))
+    if total < _INT62:
+        return None
+    standing = (
+        "" if big is None else f" (an arc without upper bound counting for {big})"
+    )
+    return (
+        "successive_shortest_paths_csgraph computes the flow in 64-bit ints: the "
+        f"capacities and the absolute supplies, lower bounds removed{standing}, "
+        f"sum to {total}, at least 2**62; use successive_shortest_paths, exact on "
+        "ints of any size"
+    )
+
+
+def costs_refusal(cost: Sequence[int | float]) -> str | None:
+    """Why ``successive_shortest_paths_csgraph`` refuses the costs of the
+    minimization form, or ``None`` when they are in its domain.
+
+    The domain: ints whose absolute sum ``S`` is below ``2**53 / 3``; or
+    floats, an int among them read as the nearest float. On ints, every
+    potential stays within ``[-S, 0]`` (those of the nodes that still
+    receive flow all equal minus the distance of the last target, the cost
+    of a simple path), so that a reduced cost ``c - pi[tail] + pi[head]``
+    stays within ``3 S``, and so does every sum SciPy computes along a
+    path: all are exact.
+    """
+    if not all(isinstance(c, int) for c in cost):
+        return None
+    total = sum(map(abs, cost))
+    if 3 * total < _EXACT:
+        return None
+    return (
+        "successive_shortest_paths_csgraph computes in floats: the int costs sum "
+        f"to {total} in absolute value, and 3 times that reaches 2**53; use "
+        "successive_shortest_paths, exact on ints of any size"
+    )
+
+
+def residual_network(
+    n: int,
+    tails: NDArray[np.int64],
+    heads: NDArray[np.int64],
+    capacity: Sequence[int],
+    supply: Sequence[int],
+) -> Residual:
+    """The residual network of a minimum cost flow in standard form.
+
+    Without checks: a structure in the domain of :func:`residual_refusal`.
+    """
+    m = len(tails)
+    edge_tails = np.empty(2 * m, dtype=np.int64)
+    edge_heads = np.empty(2 * m, dtype=np.int64)
+    edge_tails[0::2], edge_tails[1::2] = tails, heads
+    edge_heads[0::2], edge_heads[1::2] = heads, tails
+    order = np.argsort(edge_tails, kind="stable")  # by tail, then by index
+    indptr = np.zeros(n + 1, dtype=np.int32)
+    np.cumsum(np.bincount(edge_tails, minlength=n), dtype=np.int32, out=indptr[1:])
+    edges = ArrayView(
+        tails=edge_tails,
+        heads=edge_heads,
+        order=order,
+        indptr=indptr,
+        indices=edge_heads[order].astype(np.int32),
+        tails_csr=edge_tails[order],
+    )
+    return Residual(
+        n=n,
+        tails=tails,
+        heads=heads,
+        capacity=np.array(capacity, dtype=np.int64),
+        supply=np.array(supply, dtype=np.int64),
+        edges=edges,
+    )
+
+
+def check_optimal(
+    network: Residual,
+    c: NDArray[Any],
+    y: NDArray[np.int64],
+    pot: NDArray[Any],
+    tolerance: float,
+) -> None:
+    """The flow ``y`` is feasible, and the potentials ``pot`` prove it
+    optimal for the costs ``c`` (complementary slackness): exactly on ints,
+    within ``tolerance`` on floats.
+
+    Raises
+    ------
+    RuntimeError
+        If not: SciPy's distances did not give an optimal flow (never
+        expected in the domain).
+    """
+    tails, heads, cap = network.tails, network.heads, network.capacity
+    balance = np.zeros(network.n, dtype=np.int64)
+    np.add.at(balance, tails, y)
+    np.subtract.at(balance, heads, y)
+    if (v := _first(balance != network.supply)) is not None:
+        raise RuntimeError(
+            f"SciPy's distances did not give a feasible flow: node {v} sends "
+            f"{int(balance[v])} for a supply of {int(network.supply[v])}"
+        )
+    rc = c - pot[tails] + pot[heads]
+    wrong = (y < 0) | (y > cap) | ((y < cap) & (rc < -tolerance))
+    wrong |= (y > 0) & (rc > tolerance)
+    if (a := _first(wrong)) is not None:
+        raise RuntimeError(
+            f"SciPy's distances did not give an optimal flow: arc {a} carries "
+            f"{int(y[a])} of {int(cap[a])} at the reduced cost {rc[a].item()}"
+        )
+
+
+def successive_shortest_paths(
+    network: Residual,
+    cost: Sequence[int | float],
+    tolerance: float,
+    counters: dict[str, int],
+) -> tuple[list[int], list[int | float]] | None:
+    """Successive shortest paths whose Dijkstra runs are SciPy's.
+
+    The algorithm of ``successive_shortest_paths`` in pure Python (Edmonds
+    and Karp, 1972; Tomizawa, 1971), in arrays. The arcs of negative cost
+    start saturated, the potentials at zero. Then, while a node has supply
+    left to send:
+
+    1. SciPy's Dijkstra from every such node, on the residual edges, each
+       at its reduced cost (``c - pi[tail] + pi[head]`` along an arc,
+       ``-c - pi[head] + pi[tail]`` against it, raised to 0 if below);
+    2. the target is the node of demand left of least distance, then of
+       least index; when none is reached, the problem is infeasible;
+    3. each potential decreases by its distance, at most that of the
+       target, as in pure Python;
+    4. the path to the target is that of the canonical shortest path tree
+       of :func:`shortest_paths` (tight edges, breadth first, smallest edge
+       index); it carries the largest flow that its edges, its source and
+       its target admit.
+
+    The distances are unique: the flow and the potentials depend on the
+    inputs only, not on how SciPy breaks ties. At the end, the flow and the
+    potentials are checked against each other (:func:`check_optimal`).
+
+    Without checks: a structure in the domain of :func:`residual_refusal`,
+    costs in that of :func:`costs_refusal`.
+
+    Parameters
+    ----------
+    network : Residual
+    cost : sequence of int or float
+        The costs of the minimization form, one per arc.
+    tolerance : float
+        Of the final check, on float costs.
+    counters : dict of str to int
+        ``augmentations`` and ``csgraph_calls`` (two per augmentation: the
+        distances, then the depths of the tree; one more when no target is
+        reached), increased in place.
+
+    Returns
+    -------
+    tuple of list or None
+        The optimal flow and potentials, ``None`` when the supplies cannot
+        be routed.
+
+    Raises
+    ------
+    RuntimeError
+        If SciPy's distances do not close on the reduced costs, or do not
+        give an optimal flow (never expected in the domain).
+    """
+    tails, heads, cap = network.tails, network.heads, network.capacity
+    edges = network.edges
+    ints = all(isinstance(x, int) for x in cost)
+    c = np.array(cost, dtype=np.int64 if ints else np.float64)
+    negative = np.flatnonzero(c < 0)
+    y = np.zeros(len(tails), dtype=np.int64)
+    y[negative] = cap[negative]
+    rest = network.supply.copy()  # supply left to send (negative: to receive)
+    np.subtract.at(rest, tails[negative], cap[negative])
+    np.add.at(rest, heads[negative], cap[negative])
+    pot = np.zeros(network.n, dtype=c.dtype)
+    w = np.empty(len(edges.tails), dtype=np.float64)
+    skip = np.empty(len(edges.tails), dtype=np.bool_)
+    while (roots := np.flatnonzero(rest > 0).astype(np.int32)).size:
+        # In the order of the pure Python, for the same floats.
+        np.maximum(c - pot[tails] + pot[heads], 0, out=w[0::2])
+        np.maximum(-c - pot[heads] + pot[tails], 0, out=w[1::2])
+        np.greater_equal(y, cap, out=skip[0::2])
+        np.less_equal(y, 0, out=skip[1::2])
+        d = _distances(edges, w, skip, roots)
+        counters["csgraph_calls"] += 1
+        found = np.flatnonzero((rest < 0) & np.isfinite(d))
+        if not found.size:
+            return None
+        target = int(found[np.argmin(d[found])])
+        _, pred = _canonical(edges, w, skip, roots, d)
+        counters["csgraph_calls"] += 1
+        step = np.minimum(d, d[target])
+        pot -= step.astype(np.int64) if ints else step
+        path = []
+        v = target
+        while (e := int(pred[v])) != -1:
+            path.append(e)
+            v = int(edges.tails[e])
+        along = np.array(path, dtype=np.int64)
+        arcs = along >> 1
+        back = (along & 1).astype(np.bool_)
+        room = np.where(back, y[arcs], cap[arcs] - y[arcs])
+        delta = min(int(room.min()), int(rest[v]), -int(rest[target]))
+        y[arcs] += np.where(back, -delta, delta)
+        rest[v] -= delta
+        rest[target] += delta
+        counters["augmentations"] += 1
+    check_optimal(network, c, y, pot, tolerance)
+    return y.tolist(), pot.tolist()

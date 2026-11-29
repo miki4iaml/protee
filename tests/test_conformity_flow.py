@@ -71,6 +71,7 @@ VARIANTS = [
     ("network_simplex", {"pivot_rule": "dantzig"}),
     ("cycle_canceling", {}),
     ("successive_shortest_paths", {}),
+    ("successive_shortest_paths_csgraph", {}),
 ]
 TRIANGLE = Digraph.from_arcs(3, [(0, 1), (1, 2), (0, 2)])
 EXAMPLE = FlowProblem(TRIANGLE, upper=(2, 2, 1), cost=(1, 1, 3), supply=(3, 0, -3))
@@ -82,7 +83,12 @@ COUNTERS = {
     "network_simplex": {"pivots", "degenerate_pivots", "bound_flips"},
     "cycle_canceling": {"cycles_canceled", "bellman_ford_runs"},
     "successive_shortest_paths": {"augmentations", "dijkstra_runs"},
+    "successive_shortest_paths_csgraph": {"augmentations", "csgraph_calls"},
 }
+# The minimum cost flow methods backed by SciPy: SciPy is their engine, and
+# SciPy's Dinic supports them (their cut of infeasibility, their count of
+# disjoint paths); Dinic in pure Python supports the others.
+BY_SCIPY = {"successive_shortest_paths_csgraph"}
 FEASIBILITY_COUNTERS = {"feasibility_augmentations", "feasibility_phases"}
 # The counters of each assignment method, as Assignment documents them.
 ASSIGNMENT_COUNTERS = {
@@ -110,6 +116,7 @@ def test_registry() -> None:
             "network_simplex",
             "cycle_canceling",
             "successive_shortest_paths",
+            "successive_shortest_paths_csgraph",
         ],
         "max_flow": ["dinic", "dinic_csgraph", "edmonds_karp"],
         "feasibility": ["dinic", "dinic_csgraph", "edmonds_karp"],
@@ -117,6 +124,7 @@ def test_registry() -> None:
             "network_simplex",
             "cycle_canceling",
             "successive_shortest_paths",
+            "successive_shortest_paths_csgraph",
         ],
         "assignment": ["jonker_volgenant", "network_simplex", "greedy"],
         "flow_ranges": ["flow_ranges"],
@@ -398,10 +406,22 @@ def test_feasibility_has_no_default_method() -> None:
     # Objective 2 of AGENTS.md: the caller names the method.
     with pytest.raises(TypeError, match="method"):
         check_feasibility(EXAMPLE)  # type: ignore[call-arg]
-    # A prepared problem checks its structure with Dinic, and says so.
-    prepared = prepare(EXAMPLE, method="cycle_canceling")
-    assert prepared.feasibility().method == "dinic"
-    assert prepared.feasibility() == check_feasibility(EXAMPLE, method="dinic")
+    # A prepared problem checks its structure with Dinic, and says so: in
+    # pure Python, or by SciPy for a method backed by SciPy.
+    for method in MIN_COST:
+        counting: Literal["dinic", "dinic_csgraph"] = (
+            "dinic_csgraph" if method in BY_SCIPY else "dinic"
+        )
+        prepared = prepare(EXAMPLE, method=method)
+        assert prepared.feasibility().method == counting
+        assert prepared.feasibility() == check_feasibility(EXAMPLE, method=counting)
+
+
+def test_the_engine_is_that_of_the_method_whatever_the_outcome() -> None:
+    for method in MIN_COST:
+        for problem in (EXAMPLE, INFEASIBLE, UNBOUNDED):
+            result = solve(problem, method=method)
+            assert (result.engine is None) == (method not in BY_SCIPY)
 
 
 # Disjoint paths
@@ -463,12 +483,14 @@ def test_disjoint_paths_conform(
     result = run()
     check_core(result, INFOS["disjoint_paths", method], run)
     assert dict(result.parameters) == {"disjoint": disjoint}
+    counting = "dinic_csgraph" if method in BY_SCIPY else "dinic"
     assert set(result.counters) == {
         *COUNTERS[method],
-        "max_flow_augmentations",
-        "max_flow_phases",
+        *(f"max_flow_{name}" for name in MAX_FLOW_COUNTERS[counting]),
     }
-    assert result.counters["max_flow_augmentations"] == result.max_paths
+    assert (result.engine is None) == (method not in BY_SCIPY)
+    if counting == "dinic":
+        assert result.counters["max_flow_augmentations"] == result.max_paths
     if result.status is Status.OPTIMAL:
         assert result.certificate is None
         assert len(result.paths) == k <= result.max_paths
@@ -577,6 +599,8 @@ def test_flow_ranges_conform(
     assert dict(result.parameters) == {"method": flow_method, "at_optimum": at_optimum}
     # The parameters are the keyword arguments of the call: they replay it.
     assert flow_ranges(problem, **result.parameters) == result  # type: ignore[arg-type]
+    # The engine of the flow method, if any.
+    assert (result.engine is None) == (flow_method not in BY_SCIPY)
     assert set(result.counters) == {
         "solves",
         *COUNTERS[flow_method],
