@@ -89,18 +89,21 @@ What a fingerprint tells:
   two contexts share a fingerprint, and their distances may differ. Such
   a result replays only under the same context.
 
-A method backed by an external engine (`dijkstra_csgraph` and the
-assignment method `jonker_volgenant`, which call SciPy) is deterministic
-for a given version of that engine. Its result records that version in
-`engine`, outside `inputs`: two results that differ only by their engine
-share their fingerprint, and do not compare equal. Their status, value and
-certificates do not depend on the engine; a solution among several optima
-may. For `dijkstra_csgraph`, protee rebuilds a canonical shortest path
-tree from the distances, which are unique: every field but `engine` is the
-same whatever the version of SciPy. For `jonker_volgenant`, the
-assignment, and the dual values protee derives from it, may change with
-the version of SciPy when several optima exist; its cost and its Hall set
-do not.
+A method backed by an external engine (`dijkstra_csgraph`, `dinic_csgraph`
+and the assignment method `jonker_volgenant`, which call SciPy) is
+deterministic for a given version of that engine. Its result records that
+version in `engine`, outside `inputs`: two results that differ only by
+their engine share their fingerprint, and do not compare equal. Their
+status, value and certificates do not depend on the engine; a solution
+among several optima may. For `dijkstra_csgraph`, protee rebuilds a
+canonical shortest path tree from the distances, which are unique: every
+field but `engine` is the same whatever the version of SciPy. For
+`dinic_csgraph`, the value and the source side of the minimum cut (the
+smallest one, the same for every maximum flow) do not depend on SciPy; the
+flow of each pair of nodes may, protee sharing it among parallel arcs by
+increasing index. For `jonker_volgenant`, the assignment, and the dual
+values protee derives from it, may change with the version of SciPy when
+several optima exist; its cost and its Hall set do not.
 
 The fingerprint reads `None`, booleans, strings, numbers (`int`, `float`,
 `fractions.Fraction`, `decimal.Decimal`, each exactly, a decimal by its
@@ -136,7 +139,8 @@ that comes first).
 | Methods | Counters |
 |---|---|
 | minimum cost flow | `pivots`, `degenerate_pivots`, `bound_flips` (network simplex); `cycles_canceled`, `bellman_ford_runs` (cycle canceling); `augmentations`, `dijkstra_runs` (successive shortest paths) |
-| maximum flow, feasibility | `augmentations`, `phases` (Dinic) |
+| maximum flow, feasibility | `augmentations`, `phases` (`dinic`, `edmonds_karp`) |
+| maximum flow, feasibility by `dinic_csgraph` | `csgraph_calls`, `node_pairs`, `reached_nodes` (protee's work around SciPy; not comparable with `dinic`) |
 | disjoint paths | the counters of the flow method, `max_flow_augmentations`, `max_flow_phases` |
 | `dijkstra`, `lexicographic_dijkstra` | `settled_nodes`, `scanned_arcs` |
 | `dijkstra_csgraph` | `csgraph_calls`, `csr_arcs`, `reached_nodes`, `tight_arcs` (protee's work around SciPy; not comparable with `dijkstra`) |

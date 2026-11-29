@@ -25,6 +25,7 @@ from oracles import (
     check_certificate,
     check_cut,
     disjoint_cases,
+    free_path,
     networks,
     networkx_oracle,
     problems,
@@ -89,6 +90,13 @@ ASSIGNMENT_COUNTERS = {
     "network_simplex": {"pivots", "degenerate_pivots", "bound_flips", "hall_searches"},
     "greedy": {"greedy_choices", "repairs", "hall_searches"},
 }
+# The counters of each maximum flow method, as MaxFlowResult documents
+# them; the feasibility check reports those of its method.
+MAX_FLOW_COUNTERS = {
+    "dinic": {"augmentations", "phases"},
+    "dinic_csgraph": {"csgraph_calls", "node_pairs", "reached_nodes"},
+    "edmonds_karp": {"augmentations", "phases"},
+}
 TWO_WAYS = Digraph.from_arcs(2, [(0, 1), (1, 0)])
 # One arc cannot carry the supply; a cycle of negative cost and no bound.
 INFEASIBLE = FlowProblem(Digraph.from_arcs(2, [(0, 1)]), upper=(1,), supply=(2, -2))
@@ -103,8 +111,8 @@ def test_registry() -> None:
             "cycle_canceling",
             "successive_shortest_paths",
         ],
-        "max_flow": ["dinic", "edmonds_karp"],
-        "feasibility": ["dinic", "edmonds_karp"],
+        "max_flow": ["dinic", "dinic_csgraph", "edmonds_karp"],
+        "feasibility": ["dinic", "dinic_csgraph", "edmonds_karp"],
         "disjoint_paths": [
             "network_simplex",
             "cycle_canceling",
@@ -302,7 +310,7 @@ def check_minimum_cut(
 
 
 @pytest.mark.parametrize("method", MAX_FLOW)
-@given(case=networks())
+@given(case=networks(free=True))
 @settings(max_examples=60)
 def test_max_flow_conforms(
     method: str, case: tuple[Digraph, list[int | None], int, int]
@@ -314,13 +322,22 @@ def test_max_flow_conforms(
     def run() -> MaxFlowResult:
         return max_flow(graph, capacity, s, t, method=method)  # type: ignore[arg-type]
 
+    if free_path(graph, capacity, s, t):
+        with pytest.raises(ValueError, match="unbounded"):
+            run()
+        return
     result = run()
     check_core(result, INFOS["max_flow", method], run)
     assert result.status is Status.OPTIMAL
     assert result.certificate is None
     assert dict(result.parameters) == {}
-    assert set(result.counters) == {"augmentations", "phases"}
+    assert set(result.counters) == MAX_FLOW_COUNTERS[method]
     check_minimum_cut(graph, capacity, s, t, result)
+    # The smallest source side of a minimum cut, whatever the method.
+    assert (
+        result.source_side
+        == max_flow(graph, capacity, s, t, method="dinic").source_side
+    )
 
 
 def test_max_flow_fingerprint_and_counters() -> None:
@@ -350,6 +367,7 @@ def test_feasibility_conforms(method: str, problem: FlowProblem) -> None:
 
     result = run()
     check_core(result, INFOS["feasibility", method], run)
+    assert set(result.counters) == MAX_FLOW_COUNTERS[method]
     assert result.feasible == (result.status is Status.OPTIMAL)
     assert result.cut is result.certificate
     if result.feasible:

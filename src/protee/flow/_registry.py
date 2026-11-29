@@ -71,6 +71,8 @@ MIN_COST_FLOW: Mapping[str, MethodInfo] = _by_name(
     ),
 )
 
+_SCIPY_FLOW = "SciPy, scipy.sparse.csgraph.maximum_flow (Virtanen et al., Nature Methods 17, 2020)"
+
 MAX_FLOW: Mapping[str, MethodInfo] = _by_name(
     MethodInfo(
         name="dinic",
@@ -79,6 +81,25 @@ MAX_FLOW: Mapping[str, MethodInfo] = _by_name(
         guarantee=_MAX_FLOW,
         complexity="O(n^2 m)",
         reference=f"Dinic (1970); {_AMO}, ch. 7",
+    ),
+    MethodInfo(
+        name="dinic_csgraph",
+        problem="max_flow",
+        summary=(
+            "Dinic's algorithm by SciPy (scipy.sparse.csgraph.maximum_flow, "
+            "compiled), on the capacities summed by pair of nodes, in 32-bit ints; "
+            "protee shares the flow of each pair among its arcs by increasing "
+            "index, and recomputes the minimum cut on the residual network, "
+            "checked against the value."
+        ),
+        guarantee=_exact(
+            "maximum flow, with a minimum cut: exact when, between two nodes, the "
+            "capacities in both directions sum to at most 2**31 - 1 (the arcs "
+            "without capacity standing for the capacity of a cut); larger sums "
+            "refused"
+        ),
+        complexity="O(n^2 m), plus O(m log m) to sum the capacities by pair",
+        reference=f"Dinic (1970); {_SCIPY_FLOW}",
     ),
     MethodInfo(
         name="edmonds_karp",
@@ -102,6 +123,30 @@ FEASIBILITY: Mapping[str, MethodInfo] = _by_name(
         guarantee=_FEASIBILITY,
         complexity="O(n^2 m): one maximum flow on n + 2 nodes",
         reference=f"Gale (1957); Hoffman (1960); {_AMO}, ch. 6 (flows with lower bounds)",
+    ),
+    MethodInfo(
+        name="dinic_csgraph",
+        problem="feasibility",
+        summary=(
+            "Lower bounds removed, supplies routed from a super-source to a "
+            "super-sink by Dinic's maximum flow by SciPy (dinic_csgraph of "
+            "max_flow); the source side of a minimum cut is a violated cut."
+        ),
+        guarantee=_exact(
+            "a feasible flow, or a violated cut (Gale, Hoffman): exact when, once "
+            "the lower bounds are removed, each supply and each demand are at "
+            "most 2**31 - 1, and so are, between two nodes, the upper minus lower "
+            "bounds in both directions summed (the arcs without upper bound "
+            "standing for the total supply); larger ones refused"
+        ),
+        complexity=(
+            "O(n^2 m): one maximum flow on n + 2 nodes, plus O(m log m) to sum "
+            "the capacities by pair"
+        ),
+        reference=(
+            f"Gale (1957); Hoffman (1960); {_AMO}, ch. 6 (flows with lower "
+            f"bounds); {_SCIPY_FLOW}"
+        ),
     ),
     MethodInfo(
         name="edmonds_karp",
@@ -348,7 +393,7 @@ def methods(problem: str | None = None) -> tuple[MethodInfo, ...]:
     Examples
     --------
     >>> [info.name for info in methods("max_flow")]
-    ['dinic', 'edmonds_karp']
+    ['dinic', 'dinic_csgraph', 'edmonds_karp']
     """
     if problem is None:
         return _REGISTRY

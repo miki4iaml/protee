@@ -9,7 +9,8 @@
 - :func:`problems`: a Hypothesis strategy of small flow problems, with
   parallel arcs, loops, lower bounds, missing upper bounds and supplies;
   :func:`networks` and :func:`disjoint_cases`, instances of maximum flow
-  and of disjoint paths;
+  and of disjoint paths; :func:`free_path`, whether a maximum flow is
+  unbounded;
 - :func:`check_certificate`: a certificate of infeasibility or
   unboundedness, recomputed from the problem (:func:`check_cut`,
   :func:`check_cycle`), independently of the method that found it.
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections import deque
 from collections.abc import Sequence
 from typing import Any, cast
 
@@ -196,14 +198,36 @@ def problems(
 
 
 @st.composite
-def networks(draw: st.DrawFn) -> tuple[Digraph, list[int | None], int, int]:
+def networks(
+    draw: st.DrawFn, free: bool = False
+) -> tuple[Digraph, list[int | None], int, int]:
     """A maximum flow instance: graph, capacities, source, target (equal
-    when the graph has a single node)."""
+    when the graph has a single node); with ``free``, some arcs have no
+    capacity (``None``), and a path of them may join the source to the
+    target (:func:`free_path`)."""
     g = draw(graphs(max_nodes=7, max_arcs=14))
-    cap: list[int | None] = [draw(st.integers(0, 6)) for _ in range(g.m)]
+    one: st.SearchStrategy[int | None] = st.integers(0, 6)
+    if free:
+        one = st.one_of(st.integers(0, 6), st.integers(0, 6), st.none())
+    cap: list[int | None] = [draw(one) for _ in range(g.m)]
     s = draw(st.integers(0, g.n - 1))
     t = draw(st.integers(0, g.n - 1).filter(lambda v: v != s)) if g.n > 1 else s
     return g, cap, s, t
+
+
+def free_path(graph: Digraph, capacity: Sequence[int | None], s: int, t: int) -> bool:
+    """Whether a path of arcs without capacity joins ``s`` to ``t``: the
+    maximum flow is then unbounded."""
+    seen = {s}
+    queue = deque((s,))
+    while queue:
+        u = queue.popleft()
+        for a in graph.out_arcs(u):
+            v = graph.heads[a]
+            if capacity[a] is None and v not in seen:
+                seen.add(v)
+                queue.append(v)
+    return t in seen
 
 
 @st.composite

@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Miki
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Maximum flow: Edmonds-Karp and Dinic on a residual network."""
+"""Maximum flow: Edmonds-Karp and Dinic on a residual network, and Dinic
+by SciPy (``dinic_csgraph``)."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from protee.flow._registry import MAX_FLOW
 from protee.graph import Digraph
 from protee.results import ResultCore, Status
 
-type MaxFlowMethod = Literal["dinic", "edmonds_karp"]
+type MaxFlowMethod = Literal["dinic", "dinic_csgraph", "edmonds_karp"]
 
 
 class Residual:
@@ -145,13 +146,23 @@ ALGORITHMS: dict[str, Callable[[Residual, int, int, dict[str, int]], int]] = {
 
 
 def run(net: Residual, s: int, t: int, method: str) -> tuple[int, dict[str, int]]:
-    """Run a named maximum flow method on ``net``."""
+    """Run a named maximum flow method in pure Python on ``net``."""
     if method not in ALGORITHMS:
         raise ValueError(
-            f"unknown maximum flow method {method!r}; choose among {sorted(ALGORITHMS)}"
+            f"unknown maximum flow method {method!r}; choose among {sorted(MAX_FLOW)}"
         )
     counters = {"augmentations": 0, "phases": 0}
     return ALGORITHMS[method](net, s, t, counters), counters
+
+
+def engine(method: str) -> str | None:
+    """The external engine of the maximum flow ``method`` and its version;
+    ``None`` for a method in pure Python."""
+    if method != "dinic_csgraph":
+        return None
+    from protee._csgraph import ENGINE
+
+    return ENGINE
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -159,9 +170,9 @@ class MaxFlowResult(ResultCore):
     """Maximum flow and minimum cut.
 
     On top of the fields of :class:`~protee.results.ResultCore` (status,
-    always ``optimal``; method, ``"dinic"`` or ``"edmonds_karp"``;
-    guarantee, parameters, counters, version and the fingerprint of the
-    inputs):
+    always ``optimal``; method, ``"dinic"``, ``"dinic_csgraph"`` or
+    ``"edmonds_karp"``; guarantee, parameters, counters, version, engine
+    and the fingerprint of the inputs):
 
     Attributes
     ----------
@@ -172,18 +183,46 @@ class MaxFlowResult(ResultCore):
     source_side : frozenset of int
         Nodes reachable from the source in the final residual network: the
         arcs leaving this set form a minimum cut, whose capacity equals
-        ``value`` (the dual certificate of optimality).
+        ``value`` (the dual certificate of optimality). The same set for
+        every maximum flow (the smallest source side of a minimum cut), so
+        the same for every method.
 
     Notes
     -----
     ``counters``: ``augmentations`` (augmenting paths) and ``phases``
-    (level graphs of Dinic, zero for Edmonds-Karp). ``inputs`` covers the
-    graph, the capacities, the source and the target.
+    (level graphs of Dinic, zero for Edmonds-Karp), for ``dinic`` and
+    ``edmonds_karp``. For ``dinic_csgraph``, the work of protee around
+    SciPy, not comparable with those: ``csgraph_calls`` (calls to SciPy:
+    the maximum flow, the search of the source side, and, when some arcs
+    have no capacity, the search of the nodes they reach from the source),
+    ``node_pairs`` (the entries of the matrix of capacities given to
+    SciPy: ordered pairs of distinct nodes joined by an arc) and
+    ``reached_nodes`` (the nodes of ``source_side``). ``inputs`` covers
+    the graph, the capacities, the source and the target; ``engine``
+    (SciPy and its version, for ``dinic_csgraph``) is outside it.
     """
 
     value: int
     flow: tuple[int, ...]
     source_side: frozenset[int]
+
+
+def _by_csgraph(
+    graph: Digraph, capacity: Sequence[int | None], source: int, target: int
+) -> tuple[int, tuple[int, ...], frozenset[int], dict[str, int]]:
+    """The kernel of :func:`_max_flow` for ``dinic_csgraph``."""
+    from protee import _csgraph
+    from protee._arrays import array_view
+
+    view = array_view(graph)
+    network = _csgraph.flow_network(
+        graph.n, view.tails, view.heads, capacity, source, target
+    )
+    refusal = _csgraph.max_flow_refusal(network)
+    if refusal is not None:
+        raise _csgraph.CsgraphDomainError(refusal)
+    run = _csgraph.max_flow_arrays(network)
+    return run.value, tuple(run.flow), run.side, run.counters
 
 
 def _max_flow(
@@ -207,6 +246,8 @@ def _max_flow(
                     f"capacity of arc {a} must be a non-negative integer, got {c!r}"
                 )
             finite += c
+    if method == "dinic_csgraph":
+        return _by_csgraph(graph, capacity, source, target)
     big = finite + 1
     net = Residual(graph.n)
     edges = [
@@ -240,9 +281,10 @@ def max_flow(
         Non-negative integer capacities; ``None`` means unbounded.
     source, target : int
         Distinct nodes.
-    method : {"dinic", "edmonds_karp"}
-        Dinic's blocking flows, :math:`O(n^2 m)`, or Edmonds-Karp's
-        shortest augmenting paths, :math:`O(n m^2)`.
+    method : {"dinic", "dinic_csgraph", "edmonds_karp"}
+        Dinic's blocking flows, :math:`O(n^2 m)`, in pure Python or by
+        SciPy (``dinic_csgraph``, see Notes), or Edmonds-Karp's shortest
+        augmenting paths, :math:`O(n m^2)`.
 
     Returns
     -------
@@ -254,7 +296,38 @@ def max_flow(
     ValueError
         If the method is unknown, a capacity is negative, the nodes are not
         distinct, or a path of unbounded arcs joins the source to the
-        target.
+        target. For ``dinic_csgraph``, capacities outside its domain, which
+        ``dinic`` computes exactly, raise a subclass of ``ValueError``
+        (``CsgraphDomainError``) whose message names the first pair of
+        nodes beyond it, its sum, and points to ``dinic``.
+
+    Notes
+    -----
+    **dinic_csgraph.** SciPy (``scipy.sparse.csgraph.maximum_flow``,
+    compiled) solves the flow on the pairs of nodes, the capacities of
+    parallel arcs summed; protee shares the flow of each pair among its
+    arcs by increasing index, each up to its capacity (a loop carries
+    nothing), recomputes the source side on the residual network, and
+    checks that the flow is conserved and that the cut has its value: a
+    ``RuntimeError`` would report an inconsistent answer of SciPy, never a
+    wrong result.
+
+    *Domain.* SciPy casts the capacities to 32-bit ints without a check
+    and computes the residual capacities in them: beyond ``2**31 - 1`` it
+    returns a zero or a wrong flow, without error. Between two nodes, the
+    capacities of the arcs in both directions must therefore sum to at
+    most ``2**31 - 1`` (the residual capacity of one direction reaches that
+    sum). An arc without capacity stands for the capacity of the cut around
+    the nodes that such arcs reach from the source, which bounds the value
+    and changes no minimum cut.
+
+    *Determinism.* ``value`` and ``source_side`` depend on the inputs
+    only; ``flow`` on SciPy's choice of a maximum flow among several,
+    deterministic for a given version of SciPy, recorded in ``engine``,
+    outside ``inputs``.
+
+    The array view of the graph is built at the first call, and kept in
+    the graph for the next ones.
     """
     value, flow, side, counters = _max_flow(graph, capacity, source, target, method)
     return MaxFlowResult(
@@ -262,6 +335,7 @@ def max_flow(
         method=method,
         guarantee=MAX_FLOW[method].guarantee,
         counters=counters,
+        engine=engine(method),
         value=value,
         flow=flow,
         source_side=side,
